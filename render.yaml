@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: nova-backend
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: "true"
+    startCommand: python server.py
+    healthCheckPath: /
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ACCESS_CODE
+        sync: false
