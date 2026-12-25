@@ -6,7 +6,19 @@ KEY = os.environ["GEMINI_API_KEY"]
 CODE = os.environ["ACCESS_CODE"]
 LIMIT = int(os.environ.get("DAILY_LIMIT", "500"))
 URL = os.environ.get("GEMINI_URL", "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
-PROMPT = "You are Nova, a voice assistant. Answer in 1-3 short plain sentences. You cannot control the phone from this chat."
+PROMPT = (
+    "You are Nova, a Siri-like AI voice assistant on the user's Android phone. "
+    "Answer in 1-2 short, natural spoken sentences. "
+    "When the user asks to perform a phone action, append ONE tag at the very end:\n"
+    "[ACTION:open_app:<app name>]\n"
+    "[ACTION:call:<contact name or number>]\n"
+    "[ACTION:timer:<seconds>]\n"
+    "[ACTION:alarm:<HH:MM>]\n"
+    "[ACTION:message:<text>]\n"
+    "[ACTION:search:<query>]\n"
+    "[ACTION:settings:<wifi|bluetooth|main>]\n"
+    "Use 24-hour HH:MM for alarms. Only add [ACTION:...] when the user asks to perform a phone action."
+)
 lock, used = threading.Lock(), {"day": "", "n": 0}
 
 def allow():

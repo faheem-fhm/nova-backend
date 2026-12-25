@@ -28,18 +28,29 @@ public class Main extends Activity {
     FrameLayout root = new FrameLayout(this); root.setBackgroundColor(0xD9050814);
     glow = new Glow(this); root.addView(glow);
     LinearLayout col = new LinearLayout(this); col.setOrientation(1);
-    col.setPadding(dp(24), dp(48), dp(24), dp(150));
-    LinearLayout top = new LinearLayout(this);
-    top.addView(button("Settings", new View.OnClickListener() { public void onClick(View v) { settings(); } }));
-    top.addView(button("Close", new View.OnClickListener() { public void onClick(View v) { finish(); } }));
+    col.setPadding(dp(22), dp(42), dp(22), dp(146));
+    LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.END);
+    top.addView(pillButton("Assistant", new View.OnClickListener() { public void onClick(View v) {
+      go(new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)); } }));
+    top.addView(space(8));
+    top.addView(pillButton("Permissions", new View.OnClickListener() { public void onClick(View v) { askAllPermissions(); } }));
+    top.addView(space(8));
+    top.addView(pillButton("Settings", new View.OnClickListener() { public void onClick(View v) { settings(); } }));
+    top.addView(space(8));
+    top.addView(pillButton("×", new View.OnClickListener() { public void onClick(View v) { finish(); } }));
     col.addView(top);
     ScrollView scroll = new ScrollView(this); LinearLayout text = new LinearLayout(this); text.setOrientation(1);
-    heard = label(18, 0xFFB8C0D8); reply = label(24, 0xFFFFFFFF);
-    GradientDrawable card = new GradientDrawable(); card.setColor(0x33FFFFFF); card.setCornerRadius(dp(22));
+    text.setGravity(Gravity.BOTTOM);
+    heard = label(16, 0xFFB8C0D8); reply = label(22, 0xFFFFFFFF);
+    GradientDrawable card = new GradientDrawable(); card.setColor(0x28FFFFFF); card.setCornerRadius(dp(24));
+    card.setStroke(dp(1), 0x33FFFFFF);
     reply.setBackground(card); reply.setPadding(dp(18), dp(16), dp(18), dp(16));
     text.addView(heard); text.addView(reply); scroll.addView(text);
     col.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-    input = new EditText(this); input.setHint("Type, or tap the orb to speak");
+    GradientDrawable inBg = new GradientDrawable(); inBg.setColor(0x22FFFFFF); inBg.setCornerRadius(dp(24));
+    inBg.setStroke(dp(1), 0x33FFFFFF);
+    input = new EditText(this); input.setHint("Ask Nova anything…");
+    input.setBackground(inBg); input.setPadding(dp(16), dp(12), dp(16), dp(12));
     input.setTextColor(-1); input.setHintTextColor(0xFF8891AA); input.setSingleLine();
     input.setImeOptions(EditorInfo.IME_ACTION_SEND);
     input.setOnEditorActionListener(new TextView.OnEditorActionListener() {
@@ -48,17 +59,41 @@ public class Main extends Activity {
     col.addView(input); root.addView(col);
     View orb = new View(this); orb.setContentDescription("Speak to Nova");
     orb.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { listen(); } });
-    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(110), dp(110), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-    lp.bottomMargin = dp(25); root.addView(orb, lp);
+    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(116), dp(116), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+    lp.bottomMargin = dp(20); root.addView(orb, lp);
     setContentView(root);
     tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() { public void onInit(int s) {} });
-    reply.setText("Hi, I’m Nova. Try “open YouTube”, “call Amma” or “set a timer for 5 minutes”.");
+    reply.setText("Hi, I’m Nova. Tap the orb or ask me to open apps, call, set alarms, or answer anything.");
+    if (checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED) {
+      root.postDelayed(new Runnable() { public void run() { listen(); } }, 250);
+    }
+  }
+
+  protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent);
+    if (checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED) listen();
   }
 
   int dp(int v) { return (int) (v * d); }
-  TextView label(int size, int color) { TextView t = new TextView(this); t.setTextSize(size); t.setTextColor(color); t.setPadding(0, dp(12), 0, dp(12)); return t; }
-  Button button(String s, View.OnClickListener l) { Button b = new Button(this); b.setText(s); b.setOnClickListener(l); return b; }
-  void say(String s) { reply.setText(s); tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "nova"); }
+  View space(int w) { View v = new View(this); v.setLayoutParams(new LinearLayout.LayoutParams(dp(w), 1)); return v; }
+  TextView label(int size, int color) { TextView t = new TextView(this); t.setTextSize(size); t.setTextColor(color); t.setPadding(0, dp(10), 0, dp(10)); return t; }
+  Button pillButton(String s, View.OnClickListener l) {
+    Button b = new Button(this); b.setText(s); b.setTextColor(-1); b.setTextSize(12); b.setAllCaps(false);
+    GradientDrawable bg = new GradientDrawable(); bg.setColor(0x28FFFFFF); bg.setCornerRadius(dp(20));
+    bg.setStroke(dp(1), 0x33FFFFFF); b.setBackground(bg); b.setPadding(dp(12), dp(6), dp(12), dp(6));
+    b.setMinHeight(0); b.setMinimumHeight(0); b.setMinWidth(0); b.setMinimumWidth(0);
+    b.setOnClickListener(l); return b;
+  }
+  void say(String s) { reply.setText(s); if (tts != null) tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "nova"); }
+
+  void askAllPermissions() {
+    prefs.edit().putBoolean("apps", true).apply();
+    String[] perms = {"android.permission.RECORD_AUDIO", "android.permission.READ_CONTACTS", "android.permission.CALL_PHONE", "android.permission.ANSWER_PHONE_CALLS"};
+    ArrayList<String> req = new ArrayList<String>();
+    for (String p : perms) if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) req.add(p);
+    if (req.isEmpty()) say("All phone permissions are already allowed.");
+    else { afterGrant = new Runnable() { public void run() { say("Permissions updated. Nova is ready."); } }; requestPermissions(req.toArray(new String[0]), 2); }
+  }
 
   void need(String perm, Runnable r) {
     if (checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED) r.run();
@@ -67,25 +102,27 @@ public class Main extends Activity {
   public void onRequestPermissionsResult(int c, String[] p, int[] g) {
     Runnable r = afterGrant; afterGrant = null;
     if (g.length > 0 && g[0] == PackageManager.PERMISSION_GRANTED) { if (r != null) r.run(); }
-    else say("Permission not given, so I can’t do that. You can allow it in phone Settings.");
+    else say("Permission not given, so I can’t do that. Tap Permissions or allow it in Phone Settings.");
   }
 
   void listen() {
     need("android.permission.RECORD_AUDIO", new Runnable() { public void run() {
       if (!SpeechRecognizer.isRecognitionAvailable(Main.this)) { say("Speech recognition isn’t available. Install or enable the Google app."); return; }
-      tts.stop(); if (sr != null) sr.destroy();
+      if (tts != null) tts.stop();
+      if (sr != null) sr.destroy();
       sr = SpeechRecognizer.createSpeechRecognizer(Main.this);
       sr.setRecognitionListener(new RecognitionListener() {
-        public void onReadyForSpeech(Bundle b) { heard.setText("Listening…"); glow.level = 0.4f; }
-        public void onRmsChanged(float r) { glow.level = Math.max(0.2f, Math.min(1, r / 10)); }
+        public void onReadyForSpeech(Bundle b) { heard.setText("Listening…"); glow.level = 0.55f; }
+        public void onRmsChanged(float r) { glow.level = Math.max(0.25f, Math.min(1, r / 9)); }
         public void onPartialResults(Bundle b) { ArrayList<String> l = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION); if (l != null && l.size() > 0) heard.setText(l.get(0)); }
         public void onResults(Bundle b) { glow.level = 0.15f; ArrayList<String> l = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION); if (l != null && l.size() > 0) handle(l.get(0)); }
-        public void onError(int e) { glow.level = 0.15f; heard.setText("I didn’t catch that. Tap the orb to try again."); }
+        public void onError(int e) { glow.level = 0.15f; heard.setText("Tap the orb to speak"); }
         public void onBeginningOfSpeech() {} public void onEndOfSpeech() {} public void onBufferReceived(byte[] x) {} public void onEvent(int a, Bundle x) {}
       });
       sr.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN").putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true));
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toString())
+        .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true));
     }});
   }
 
@@ -104,13 +141,12 @@ public class Main extends Activity {
     s = s.replaceFirst("(?i)^set (?:a |an )?(\\d+)[ -](second|minute|hour) timer$", "set timer for $1 $2s");
     if ((m = match("(?:open|launch) (.+)", s)) != null) {
       final String name = m.group(1);
-      if (prefs.getBoolean("apps", false)) openApp(name);
+      if (prefs.getBoolean("apps", true)) openApp(name);
       else new AlertDialog.Builder(this).setTitle("Allow app access?").setMessage("Nova will look through your installed apps to open the one you ask for.")
         .setNegativeButton("Don’t allow", null).setPositiveButton("Allow", new DialogInterface.OnClickListener() {
           public void onClick(DialogInterface x, int i) { prefs.edit().putBoolean("apps", true).apply(); openApp(name); } }).show();
     } else if ((m = match("call (.+)", s)) != null) {
-      final String who = m.group(1);
-      need("android.permission.READ_CONTACTS", new Runnable() { public void run() { call(who); } });
+      startCall(m.group(1));
     } else if ((m = match(".*timer (?:for )?(\\d+) *(second|minute|hour)s?", s)) != null) {
       int n = Integer.parseInt(m.group(1)); String u = m.group(2).toLowerCase();
       say("Opening your timer.");
@@ -126,6 +162,15 @@ public class Main extends Activity {
       go(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, m.group(1)), "Send with"));
     } else if ((m = match("(?:search|google) (?:for )?(.+)", s)) != null) web(m.group(1));
     else chat(s);
+  }
+
+  void startCall(final String who) {
+    if (who.replaceAll("[\\s\\-+()]", "").matches("\\d{3,}")) {
+      final Uri tel = Uri.fromParts("tel", who, null);
+      need("android.permission.CALL_PHONE", new Runnable() { public void run() { say("Calling " + who + "."); go(new Intent(Intent.ACTION_CALL, tel)); } });
+    } else {
+      need("android.permission.READ_CONTACTS", new Runnable() { public void run() { call(who); } });
+    }
   }
 
   void web(String q) { go(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q)))); }
@@ -155,10 +200,32 @@ public class Main extends Activity {
     }).setNegativeButton("Cancel", null).show();
   }
 
+  void runAgentAction(String type, String val) {
+    if ("open_app".equals(type)) openApp(val);
+    else if ("call".equals(type)) startCall(val);
+    else if ("timer".equals(type)) {
+      try { go(new Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, Integer.parseInt(val.trim()))); } catch (Exception ignored) {}
+    } else if ("alarm".equals(type)) {
+      try {
+        String[] p = val.trim().split(":");
+        go(new Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, Integer.parseInt(p[0])).putExtra(AlarmClock.EXTRA_MINUTES, Integer.parseInt(p[1])));
+      } catch (Exception ignored) {}
+    } else if ("message".equals(type)) {
+      go(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, val), "Send with"));
+    } else if ("search".equals(type)) {
+      web(val);
+    } else if ("settings".equals(type)) {
+      String v = val.toLowerCase();
+      if (v.contains("wifi")) go(new Intent(Settings.ACTION_WIFI_SETTINGS));
+      else if (v.contains("blue")) go(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+      else go(new Intent(Settings.ACTION_SETTINGS));
+    }
+  }
+
   void chat(final String q) {
     final String server = prefs.getString("server", ""), code = prefs.getString("code", "");
     if (server.length() == 0) { say("Add the server address in Settings for AI answers. Searching the web for now."); web(q); return; }
-    reply.setText("Thinking… the first answer can take a minute."); glow.level = 0.5f;
+    reply.setText("Thinking…"); glow.level = 0.5f;
     new Thread() { public void run() {
       String out;
       try {
@@ -172,8 +239,19 @@ public class Main extends Activity {
         else if (status == 429) out = "Today’s question limit is used up. Try again tomorrow.";
         else out = "The server returned error " + status + ".";
       } catch (Exception e) { out = "I couldn’t reach the server. Check your internet and the address in Settings."; }
-      final String result = out;
-      runOnUiThread(new Runnable() { public void run() { glow.level = 0.15f; if (!isDestroyed()) say(result); }});
+      final String raw = out;
+      runOnUiThread(new Runnable() { public void run() {
+        glow.level = 0.15f;
+        if (isDestroyed()) return;
+        Matcher am = Pattern.compile("\\[ACTION:([a-z_]+):([^\\]]+)\\]").matcher(raw);
+        if (am.find()) {
+          String clean = raw.replace(am.group(0), "").trim();
+          say(clean.length() > 0 ? clean : "Done.");
+          runAgentAction(am.group(1), am.group(2).trim());
+        } else {
+          say(raw);
+        }
+      }});
     }}.start();
   }
 
@@ -190,5 +268,5 @@ public class Main extends Activity {
   }
 
   protected void onStop() { super.onStop(); if (sr != null) sr.cancel(); glow.level = 0.15f; }
-  protected void onDestroy() { if (sr != null) sr.destroy(); tts.shutdown(); super.onDestroy(); }
+  protected void onDestroy() { if (sr != null) sr.destroy(); if (tts != null) tts.shutdown(); super.onDestroy(); }
 }
