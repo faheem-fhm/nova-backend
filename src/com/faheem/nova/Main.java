@@ -20,6 +20,7 @@ import java.util.regex.*;
 public class Main extends Activity {
   Glow glow; TextView heard, reply; EditText input; SpeechRecognizer sr; TextToSpeech tts;
   SharedPreferences prefs; Runnable afterGrant; float d;
+  Button wakeBtn; boolean autoClose = false; Handler ui = new Handler(Looper.getMainLooper());
 
   public void onCreate(Bundle b) {
     super.onCreate(b);
@@ -28,15 +29,19 @@ public class Main extends Activity {
     FrameLayout root = new FrameLayout(this); root.setBackgroundColor(0xD9050814);
     glow = new Glow(this); root.addView(glow);
     LinearLayout col = new LinearLayout(this); col.setOrientation(1);
-    col.setPadding(dp(22), dp(42), dp(22), dp(146));
+    col.setPadding(dp(18), dp(42), dp(18), dp(146));
     LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.END);
+    wakeBtn = pillButton(prefs.getBoolean("bg_wake", false) ? "Hey Nova: ON" : "Hey Nova: OFF", new View.OnClickListener() {
+      public void onClick(View v) { toggleWake(); } });
+    top.addView(wakeBtn);
+    top.addView(space(6));
     top.addView(pillButton("Assistant", new View.OnClickListener() { public void onClick(View v) {
       go(new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)); } }));
-    top.addView(space(8));
+    top.addView(space(6));
     top.addView(pillButton("Permissions", new View.OnClickListener() { public void onClick(View v) { askAllPermissions(); } }));
-    top.addView(space(8));
+    top.addView(space(6));
     top.addView(pillButton("Settings", new View.OnClickListener() { public void onClick(View v) { settings(); } }));
-    top.addView(space(8));
+    top.addView(space(6));
     top.addView(pillButton("×", new View.OnClickListener() { public void onClick(View v) { finish(); } }));
     col.addView(top);
     ScrollView scroll = new ScrollView(this); LinearLayout text = new LinearLayout(this); text.setOrientation(1);
@@ -55,42 +60,124 @@ public class Main extends Activity {
     input.setImeOptions(EditorInfo.IME_ACTION_SEND);
     input.setOnEditorActionListener(new TextView.OnEditorActionListener() {
       public boolean onEditorAction(TextView v, int a, KeyEvent e) {
+        autoClose = false;
         String s = input.getText().toString().trim(); input.setText(""); if (s.length() > 0) handle(s); return true; }});
     col.addView(input); root.addView(col);
     View orb = new View(this); orb.setContentDescription("Speak to Nova");
-    orb.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { listen(); } });
+    orb.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { autoClose = false; listen(); } });
     FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(116), dp(116), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
     lp.bottomMargin = dp(20); root.addView(orb, lp);
     setContentView(root);
     tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() { public void onInit(int s) {} });
-    reply.setText("Hi, I’m Nova. Tap the orb or ask me to open apps, call, set alarms, or answer anything.");
-    if (checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED) {
-      root.postDelayed(new Runnable() { public void run() { listen(); } }, 250);
-    }
+    reply.setText("Hi, I’m Nova. Tap “Hey Nova” to enable background voice wake, or tap the orb to speak.");
+    if (prefs.getBoolean("bg_wake", false)) startWakeService("PAUSE");
+    handleLaunchIntent(getIntent());
   }
 
   protected void onNewIntent(Intent intent) {
     super.onNewIntent(intent);
-    if (checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED) listen();
+    setIntent(intent);
+    if (prefs.getBoolean("bg_wake", false)) startWakeService("PAUSE");
+    handleLaunchIntent(intent);
+  }
+
+  void handleLaunchIntent(Intent intent) {
+    if (intent != null && intent.getBooleanExtra("from_wake", false)) {
+      autoClose = true;
+      String cmd = intent.getStringExtra("wake_cmd");
+      if (cmd != null && cmd.length() > 0) { handle(cmd); return; }
+    }
+    if (checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED) {
+      ui.postDelayed(new Runnable() { public void run() { listen(); } }, 220);
+    }
+  }
+
+  void toggleWake() {
+    if (prefs.getBoolean("bg_wake", false)) {
+      prefs.edit().putBoolean("bg_wake", false).apply();
+      wakeBtn.setText("Hey Nova: OFF");
+      startWakeService("STOP");
+      say("Background Hey Nova is turned off.");
+      return;
+    }
+    new AlertDialog.Builder(this)
+      .setTitle("Allow background \"Hey Nova\"?")
+      .setMessage("Before running in the background, Nova needs your permission for:\n\n1. Microphone (to hear \"Hey Nova\")\n2. Display over other apps (to pop up over your screen)\n3. Notifications (for the active listener badge)")
+      .setNegativeButton("Cancel", null)
+      .setPositiveButton("Allow", new DialogInterface.OnClickListener() {
+        public void onClick(DialogInterface x, int i) { enableWakeWithPermissions(); }
+      }).show();
+  }
+
+  void enableWakeWithPermissions() {
+    ArrayList<String> req = new ArrayList<String>();
+    if (checkSelfPermission("android.permission.RECORD_AUDIO") != PackageManager.PERMISSION_GRANTED) req.add("android.permission.RECORD_AUDIO");
+    if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+      req.add("android.permission.POST_NOTIFICATIONS");
+    }
+    if (!req.isEmpty()) {
+      afterGrant = new Runnable() { public void run() { finishEnableWake(); } };
+      requestPermissions(req.toArray(new String[0]), 3);
+    } else {
+      finishEnableWake();
+    }
+  }
+
+  void finishEnableWake() {
+    if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
+      say("Please allow Display over other apps, then tap Hey Nova again.");
+      go(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+      return;
+    }
+    prefs.edit().putBoolean("bg_wake", true).apply();
+    wakeBtn.setText("Hey Nova: ON");
+    startWakeService("PAUSE");
+    say("Background Hey Nova is enabled. When you close Nova, just say Hey Nova anytime.");
+  }
+
+  void startWakeService(String action) {
+    Intent i = new Intent(this, WakeService.class);
+    if (action != null) i.setAction(action);
+    if ("STOP".equals(action)) stopService(i);
+    else startForegroundService(i);
   }
 
   int dp(int v) { return (int) (v * d); }
   View space(int w) { View v = new View(this); v.setLayoutParams(new LinearLayout.LayoutParams(dp(w), 1)); return v; }
   TextView label(int size, int color) { TextView t = new TextView(this); t.setTextSize(size); t.setTextColor(color); t.setPadding(0, dp(10), 0, dp(10)); return t; }
   Button pillButton(String s, View.OnClickListener l) {
-    Button b = new Button(this); b.setText(s); b.setTextColor(-1); b.setTextSize(12); b.setAllCaps(false);
+    Button b = new Button(this); b.setText(s); b.setTextColor(-1); b.setTextSize(11); b.setAllCaps(false);
     GradientDrawable bg = new GradientDrawable(); bg.setColor(0x28FFFFFF); bg.setCornerRadius(dp(20));
-    bg.setStroke(dp(1), 0x33FFFFFF); b.setBackground(bg); b.setPadding(dp(12), dp(6), dp(12), dp(6));
+    bg.setStroke(dp(1), 0x33FFFFFF); b.setBackground(bg); b.setPadding(dp(10), dp(6), dp(10), dp(6));
     b.setMinHeight(0); b.setMinimumHeight(0); b.setMinWidth(0); b.setMinimumWidth(0);
     b.setOnClickListener(l); return b;
   }
-  void say(String s) { reply.setText(s); if (tts != null) tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "nova"); }
+
+  void say(String s) {
+    reply.setText(s);
+    if (tts != null) tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "nova");
+    scheduleAutoClose();
+  }
+
+  void scheduleAutoClose() {
+    if (!autoClose) return;
+    ui.postDelayed(new Runnable() {
+      public void run() {
+        if (!autoClose || isDestroyed()) return;
+        if (tts != null && tts.isSpeaking()) ui.postDelayed(this, 600);
+        else finish();
+      }
+    }, 1500);
+  }
 
   void askAllPermissions() {
     prefs.edit().putBoolean("apps", true).apply();
-    String[] perms = {"android.permission.RECORD_AUDIO", "android.permission.READ_CONTACTS", "android.permission.CALL_PHONE", "android.permission.ANSWER_PHONE_CALLS"};
     ArrayList<String> req = new ArrayList<String>();
+    String[] perms = {"android.permission.RECORD_AUDIO", "android.permission.READ_CONTACTS", "android.permission.CALL_PHONE", "android.permission.ANSWER_PHONE_CALLS"};
     for (String p : perms) if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) req.add(p);
+    if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+      req.add("android.permission.POST_NOTIFICATIONS");
+    }
     if (req.isEmpty()) say("All phone permissions are already allowed.");
     else { afterGrant = new Runnable() { public void run() { say("Permissions updated. Nova is ready."); } }; requestPermissions(req.toArray(new String[0]), 2); }
   }
@@ -115,8 +202,8 @@ public class Main extends Activity {
         public void onReadyForSpeech(Bundle b) { heard.setText("Listening…"); glow.level = 0.55f; }
         public void onRmsChanged(float r) { glow.level = Math.max(0.25f, Math.min(1, r / 9)); }
         public void onPartialResults(Bundle b) { ArrayList<String> l = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION); if (l != null && l.size() > 0) heard.setText(l.get(0)); }
-        public void onResults(Bundle b) { glow.level = 0.15f; ArrayList<String> l = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION); if (l != null && l.size() > 0) handle(l.get(0)); }
-        public void onError(int e) { glow.level = 0.15f; heard.setText("Tap the orb to speak"); }
+        public void onResults(Bundle b) { glow.level = 0.15f; ArrayList<String> l = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION); if (l != null && l.size() > 0) handle(l.get(0)); else scheduleAutoClose(); }
+        public void onError(int e) { glow.level = 0.15f; heard.setText("Tap the orb to speak"); scheduleAutoClose(); }
         public void onBeginningOfSpeech() {} public void onEndOfSpeech() {} public void onBufferReceived(byte[] x) {} public void onEvent(int a, Bundle x) {}
       });
       sr.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -267,6 +354,16 @@ public class Main extends Activity {
       .setNegativeButton("Cancel", null).show();
   }
 
-  protected void onStop() { super.onStop(); if (sr != null) sr.cancel(); glow.level = 0.15f; }
-  protected void onDestroy() { if (sr != null) sr.destroy(); if (tts != null) tts.shutdown(); super.onDestroy(); }
+  protected void onStop() {
+    super.onStop();
+    if (sr != null) sr.cancel();
+    glow.level = 0.15f;
+    if (prefs.getBoolean("bg_wake", false)) startWakeService(null);
+  }
+  protected void onDestroy() {
+    ui.removeCallbacksAndMessages(null);
+    if (sr != null) sr.destroy();
+    if (tts != null) tts.shutdown();
+    super.onDestroy();
+  }
 }
