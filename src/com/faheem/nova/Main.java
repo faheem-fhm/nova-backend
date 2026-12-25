@@ -24,6 +24,7 @@ public class Main extends Activity {
   public void onCreate(Bundle b) {
     super.onCreate(b);
     prefs = getSharedPreferences("nova", 0); d = getResources().getDisplayMetrics().density;
+    if (!prefs.contains("server")) prefs.edit().putString("server", "https://nova-backend-wwyd.onrender.com").putString("code", "nova2026").apply();
     FrameLayout root = new FrameLayout(this); root.setBackgroundColor(0xD9050814);
     glow = new Glow(this); root.addView(glow);
     LinearLayout col = new LinearLayout(this); col.setOrientation(1);
