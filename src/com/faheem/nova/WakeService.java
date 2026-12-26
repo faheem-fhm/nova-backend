@@ -129,7 +129,10 @@ public class WakeService extends Service {
               double thresh = Math.max(1800.0, noise * 3.0);
               if (rms > thresh) {
                 hits++;
-                if (hits >= 3) {
+                if (hits == 1) {
+                  h.post(new Runnable() { public void run() { muteBeepsBriefly(8000); } });
+                }
+                if (hits >= 2) {
                   vadRunning = false;
                   try { rec.stop(); } catch (Exception ignored) {}
                   try { rec.release(); } catch (Exception ignored) {}
@@ -202,25 +205,28 @@ public class WakeService extends Service {
       public void onEndOfSpeech() {}
       public void onEvent(int a, Bundle x) {}
     });
-    h.postDelayed(new Runnable() { public void run() {
-      if (!active || paused || sr == null) return;
-      try {
-        sr.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-          .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-          .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toString())
-          .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
-          .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1000L));
-      } catch (Exception e) { h.postDelayed(new Runnable() { public void run() { startVad(); } }, 1000); }
-    }}, 80);
+    try {
+      sr.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toString())
+        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L));
+    } catch (Exception e) { h.postDelayed(new Runnable() { public void run() { startVad(); } }, 1000); }
   }
 
   boolean checkWake(ArrayList<String> list) {
     if (!active || paused || list == null) return false;
     for (String raw : list) {
       String low = raw.toLowerCase(Locale.ROOT).trim();
-      int idx = low.indexOf("hey nova");
-      int len = 8;
-      if (idx < 0) { idx = low.indexOf("ok nova"); len = 7; }
+      String[] wakes = {"hey nova", "ok nova", "hi nova", "nova"};
+      int idx = -1, len = 0;
+      for (String w : wakes) {
+        int pos = low.indexOf(w);
+        if (pos >= 0 && (pos == 0 || !Character.isLetterOrDigit(low.charAt(pos - 1)))) {
+          idx = pos; len = w.length(); break;
+        }
+      }
       if (idx >= 0) {
         stopRec();
         unmuteBeeps();
@@ -230,7 +236,7 @@ public class WakeService extends Service {
         } else {
           waitingCmd = true;
           if (tts != null) tts.speak("Yes?", TextToSpeech.QUEUE_FLUSH, null, "nova_yes");
-          h.postDelayed(new Runnable() { public void run() { startRec(); } }, 950);
+          h.postDelayed(new Runnable() { public void run() { startRec(); } }, 900);
         }
         return true;
       }
