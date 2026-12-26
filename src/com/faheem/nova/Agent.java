@@ -166,8 +166,11 @@ public class Agent {
     String digits = rawNum.replaceAll("[^0-9]", "");
     if (digits.length() == 10) digits = "91" + digits;
     cb.onReply("Opening WhatsApp for " + label + ".");
-    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://api.whatsapp.com/send?phone=" + digits + "&text=" + Uri.encode(text)));
-    i.setPackage("com.whatsapp");
+    Uri uri = Uri.parse("https://api.whatsapp.com/send?phone=" + digits + "&text=" + Uri.encode(text));
+    Intent i = new Intent(Intent.ACTION_VIEW, uri);
+    PackageManager pm = ctx.getPackageManager();
+    if (pm.getLaunchIntentForPackage("com.whatsapp") != null) i.setPackage("com.whatsapp");
+    else if (pm.getLaunchIntentForPackage("com.whatsapp.w4b") != null) i.setPackage("com.whatsapp.w4b");
     go(i);
   }
 

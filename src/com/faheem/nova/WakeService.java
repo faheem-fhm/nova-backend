@@ -2,7 +2,7 @@ package com.faheem.nova;
 import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
-import android.media.AudioManager;
+import android.media.*;
 import android.os.*;
 import android.speech.*;
 import android.speech.tts.TextToSpeech;
@@ -13,12 +13,18 @@ public class WakeService extends Service {
   TextToSpeech tts;
   AudioManager am;
   Agent agent;
-  Handler h;
-  boolean active = false, paused = false, waitingCmd = false;
+  Handler h, muteH;
+  Thread vadThread;
+  volatile boolean active = false, paused = false, waitingCmd = false, vadRunning = false;
+
+  final Runnable unmuteTask = new Runnable() {
+    public void run() { unmuteBeeps(); }
+  };
 
   public void onCreate() {
     super.onCreate();
     h = new Handler(Looper.getMainLooper());
+    muteH = new Handler(Looper.getMainLooper());
     am = (AudioManager) getSystemService(AUDIO_SERVICE);
     tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() { public void onInit(int s) {} });
     agent = new Agent(this, new Agent.Callback() {
@@ -27,7 +33,7 @@ public class WakeService extends Service {
         h.post(new Runnable() { public void run() {
           unmuteBeeps();
           if (tts != null) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nova_bg");
-          resumeWakeAfterSpeak();
+          resumeVadAfterSpeak();
         }});
       }
       public void onNeedPermission(String perm, final Runnable after) {
@@ -44,7 +50,7 @@ public class WakeService extends Service {
     Intent open = new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE);
     Notification n = new Notification.Builder(this, "nova_wake")
-      .setContentTitle("Nova is listening quietly for \"Hey Nova\"")
+      .setContentTitle("Nova is on silent standby for \"Hey Nova\"")
       .setContentText("Tap to open Nova")
       .setSmallIcon(android.R.drawable.ic_btn_speak_now)
       .setContentIntent(pi)
@@ -55,27 +61,29 @@ public class WakeService extends Service {
 
   public int onStartCommand(Intent intent, int flags, int startId) {
     String act = intent != null ? intent.getAction() : null;
-    if ("STOP".equals(act)) { active = false; stopRec(); unmuteBeeps(); stopSelf(); return START_NOT_STICKY; }
-    if ("PAUSE".equals(act)) { paused = true; stopRec(); unmuteBeeps(); return START_STICKY; }
+    if ("STOP".equals(act)) { active = false; stopVad(); stopRec(); unmuteBeeps(); stopSelf(); return START_NOT_STICKY; }
+    if ("PAUSE".equals(act)) { paused = true; stopVad(); stopRec(); unmuteBeeps(); return START_STICKY; }
     paused = false;
     active = true;
     waitingCmd = false;
-    scheduleListen(250);
+    startVad();
     return START_STICKY;
   }
 
   void muteBeepsBriefly(long ms) {
     if (am == null || waitingCmd || am.isMusicActive()) return;
+    muteH.removeCallbacks(unmuteTask);
     try {
       am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0);
       am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0);
       am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0);
     } catch (Exception ignored) {}
-    h.postDelayed(new Runnable() { public void run() { unmuteBeeps(); } }, ms);
+    muteH.postDelayed(unmuteTask, ms);
   }
 
   void unmuteBeeps() {
     if (am == null) return;
+    muteH.removeCallbacks(unmuteTask);
     try {
       am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0);
       am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0);
@@ -83,21 +91,65 @@ public class WakeService extends Service {
     } catch (Exception ignored) {}
   }
 
-  void resumeWakeAfterSpeak() {
+  void resumeVadAfterSpeak() {
     h.postDelayed(new Runnable() {
       public void run() {
         if (!active) return;
         if (tts != null && tts.isSpeaking()) { h.postDelayed(this, 500); return; }
         waitingCmd = false;
         paused = false;
-        scheduleListen(300);
+        startVad();
       }
-    }, 1200);
+    }, 1000);
   }
 
-  void scheduleListen(long delayMs) {
-    h.removeCallbacksAndMessages(null);
-    h.postDelayed(new Runnable() { public void run() { startRec(); } }, delayMs);
+  void startVad() {
+    if (!active || paused || vadRunning) return;
+    if (checkSelfPermission("android.permission.RECORD_AUDIO") != PackageManager.PERMISSION_GRANTED) { stopSelf(); return; }
+    vadRunning = true;
+    vadThread = new Thread(new Runnable() {
+      public void run() {
+        int rate = 16000;
+        int minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+        int bufSize = Math.max(minBuf, rate / 2);
+        AudioRecord rec = null;
+        try {
+          rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+          if (rec.getState() != AudioRecord.STATE_INITIALIZED) { vadRunning = false; return; }
+          short[] buf = new short[1600];
+          rec.startRecording();
+          while (vadRunning && active && !paused) {
+            int n = rec.read(buf, 0, buf.length);
+            if (n > 0) {
+              long sum = 0;
+              for (int i = 0; i < n; i++) sum += (long) buf[i] * buf[i];
+              double rms = Math.sqrt((double) sum / n);
+              if (rms > 950) {
+                vadRunning = false;
+                try { rec.stop(); } catch (Exception ignored) {}
+                try { rec.release(); } catch (Exception ignored) {}
+                rec = null;
+                h.post(new Runnable() { public void run() { startRec(); } });
+                return;
+              }
+            }
+          }
+        } catch (Exception ignored) {
+        } finally {
+          vadRunning = false;
+          if (rec != null) {
+            try { rec.stop(); } catch (Exception ignored) {}
+            try { rec.release(); } catch (Exception ignored) {}
+          }
+        }
+      }
+    });
+    vadThread.start();
+  }
+
+  void stopVad() {
+    vadRunning = false;
+    if (vadThread != null) { vadThread.interrupt(); vadThread = null; }
   }
 
   void stopRec() {
@@ -108,34 +160,37 @@ public class WakeService extends Service {
   void startRec() {
     if (!active || paused) return;
     if (checkSelfPermission("android.permission.RECORD_AUDIO") != PackageManager.PERMISSION_GRANTED) { stopSelf(); return; }
-    if (!SpeechRecognizer.isRecognitionAvailable(this)) { scheduleListen(5000); return; }
+    if (!SpeechRecognizer.isRecognitionAvailable(this)) { return; }
+    stopVad();
     stopRec();
-    muteBeepsBriefly(1400);
+    muteBeepsBriefly(1500);
     sr = SpeechRecognizer.createSpeechRecognizer(this);
     sr.setRecognitionListener(new RecognitionListener() {
       public void onResults(Bundle b) {
-        muteBeepsBriefly(900);
+        muteBeepsBriefly(1000);
         ArrayList<String> list = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
         if (waitingCmd) {
           waitingCmd = false;
           if (list != null && !list.isEmpty()) { executeDirect(list.get(0)); return; }
           paused = false;
-          scheduleListen(1200);
+          h.postDelayed(new Runnable() { public void run() { startVad(); } }, 600);
           return;
         }
-        if (!checkWake(list)) scheduleListen(1500);
+        if (!checkWake(list)) {
+          h.postDelayed(new Runnable() { public void run() { startVad(); } }, 600);
+        }
       }
       public void onPartialResults(Bundle b) {}
       public void onError(int e) {
-        muteBeepsBriefly(900);
+        muteBeepsBriefly(1000);
         if (waitingCmd) { waitingCmd = false; paused = false; }
-        scheduleListen(e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 2000 : 1500);
+        h.postDelayed(new Runnable() { public void run() { startVad(); } }, 800);
       }
       public void onReadyForSpeech(Bundle b) {}
       public void onBeginningOfSpeech() {}
       public void onRmsChanged(float r) {}
       public void onBufferReceived(byte[] x) {}
-      public void onEndOfSpeech() { muteBeepsBriefly(900); }
+      public void onEndOfSpeech() { muteBeepsBriefly(1000); }
       public void onEvent(int a, Bundle x) {}
     });
     h.postDelayed(new Runnable() { public void run() {
@@ -144,9 +199,9 @@ public class WakeService extends Service {
         sr.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
           .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
           .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toString())
-          .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
-          .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L));
-      } catch (Exception e) { scheduleListen(1500); }
+          .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+          .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1000L));
+      } catch (Exception e) { h.postDelayed(new Runnable() { public void run() { startVad(); } }, 1000); }
     }}, 80);
   }
 
@@ -176,12 +231,14 @@ public class WakeService extends Service {
 
   void executeDirect(String cmd) {
     paused = true;
+    stopVad();
     stopRec();
     agent.handle(cmd);
   }
 
   public void onDestroy() {
     active = false;
+    stopVad();
     stopRec();
     unmuteBeeps();
     if (tts != null) tts.shutdown();
