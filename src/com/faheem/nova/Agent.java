@@ -67,7 +67,7 @@ public class Agent {
     s = s.replaceFirst("(?i)^set (?:a |an )?(\\d+)[ -](second|minute|hour) timer$", "set timer for $1 $2s");
     if ((m = match("(?:open|launch) (.+)", s)) != null) {
       openApp(m.group(1));
-    } else if ((m = match("call (.+)", s)) != null) {
+    } else if ((m = match("(?:please )?(?:make a )?(?:call|dial|ring|phone) (?:to )?(.+)", s)) != null) {
       startCall(m.group(1));
     } else if ((m = match(".*timer (?:for )?(\\d+) *(second|minute|hour)s?", s)) != null) {
       int n = Integer.parseInt(m.group(1)); String u = m.group(2).toLowerCase();
@@ -113,30 +113,51 @@ public class Agent {
     go(launch);
   }
 
-  public void startCall(final String who) {
+  public void startCall(final String rawWho) {
+    final String who = rawWho.replaceFirst("(?i)^(?:to|my) +", "").trim();
     if (who.replaceAll("[\\s\\-+()]", "").matches("\\d{3,}")) {
-      final Uri tel = Uri.fromParts("tel", who, null);
-      cb.onNeedPermission("android.permission.CALL_PHONE", new Runnable() { public void run() {
-        cb.onReply("Calling " + who + ".");
-        go(new Intent(Intent.ACTION_CALL, tel));
-      }});
-    } else {
-      cb.onNeedPermission("android.permission.READ_CONTACTS", new Runnable() { public void run() {
-        Uri u = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(who));
-        Cursor c = ctx.getContentResolver().query(u, new String[]{"display_name", "data1"}, null, null, null);
-        String name = null, num = null;
-        if (c != null) {
-          if (c.moveToFirst()) { name = c.getString(0); num = c.getString(1); }
-          c.close();
-        }
-        if (num == null) { cb.onReply("I couldn’t find " + who + " in your contacts."); return; }
-        final String dName = name; final Uri tel = Uri.fromParts("tel", num, null);
-        cb.onNeedPermission("android.permission.CALL_PHONE", new Runnable() { public void run() {
-          cb.onReply("Calling " + dName + ".");
-          go(new Intent(Intent.ACTION_CALL, tel));
-        }});
-      }});
+      placePhoneCall(who, who);
+      return;
     }
+    cb.onNeedPermission("android.permission.READ_CONTACTS", new Runnable() { public void run() {
+      Uri u = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(who));
+      Cursor c = ctx.getContentResolver().query(u, new String[]{"display_name", "data1"}, null, null, null);
+      String name = null, num = null;
+      if (c != null) {
+        if (c.moveToFirst()) { name = c.getString(0); num = c.getString(1); }
+        c.close();
+      }
+      if (num == null) {
+        String want = who.toLowerCase(Locale.ROOT).replace(" ", "");
+        Cursor c2 = ctx.getContentResolver().query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, new String[]{"display_name", "data1"}, null, null, null);
+        if (c2 != null) {
+          while (c2.moveToNext()) {
+            String dn = c2.getString(0);
+            if (dn != null && dn.toLowerCase(Locale.ROOT).replace(" ", "").contains(want)) {
+              name = dn; num = c2.getString(1); break;
+            }
+          }
+          c2.close();
+        }
+      }
+      if (num == null) { cb.onReply("I couldn’t find " + who + " in your contacts."); return; }
+      placePhoneCall(name, num);
+    }});
+  }
+
+  void placePhoneCall(final String label, String num) {
+    final Uri tel = Uri.fromParts("tel", num, null);
+    cb.onNeedPermission("android.permission.CALL_PHONE", new Runnable() { public void run() {
+      cb.onReply("Calling " + label + ".");
+      try {
+        android.telecom.TelecomManager tm = (android.telecom.TelecomManager) ctx.getSystemService(Context.TELECOM_SERVICE);
+        if (tm != null) {
+          tm.placeCall(tel, new android.os.Bundle());
+          return;
+        }
+      } catch (Exception ignored) {}
+      go(new Intent(Intent.ACTION_CALL, tel));
+    }});
   }
 
   public void sendWhatsApp(final String who, final String text) {
