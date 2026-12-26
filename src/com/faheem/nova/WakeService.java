@@ -114,11 +114,11 @@ public class WakeService extends Service {
         int bufSize = Math.max(minBuf, rate / 2);
         AudioRecord rec = null;
         try {
-          rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+          rec = new AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
           if (rec.getState() != AudioRecord.STATE_INITIALIZED) { vadRunning = false; return; }
           short[] buf = new short[1600];
           rec.startRecording();
-          double noise = 400;
+          double noise = 200;
           int hits = 0;
           while (vadRunning && active && !paused) {
             int n = rec.read(buf, 0, buf.length);
@@ -126,7 +126,7 @@ public class WakeService extends Service {
               long sum = 0;
               for (int i = 0; i < n; i++) sum += (long) buf[i] * buf[i];
               double rms = Math.sqrt((double) sum / n);
-              double thresh = Math.max(1800.0, noise * 3.0);
+              double thresh = Math.max(450.0, noise * 2.4);
               if (rms > thresh) {
                 hits++;
                 if (hits == 1) {
