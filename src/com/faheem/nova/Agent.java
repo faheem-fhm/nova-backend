@@ -29,9 +29,20 @@ public class Agent {
   void go(Intent i) {
     try {
       i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-      ctx.startActivity(i);
+      if (android.os.Build.VERSION.SDK_INT >= 34) {
+        android.app.ActivityOptions opts = android.app.ActivityOptions.makeBasic();
+        opts.setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+        android.app.PendingIntent.getActivity(ctx, (int) (System.currentTimeMillis() & 0xFFFF), i,
+          android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT).send(ctx, 0, null, null, null, null, opts.toBundle());
+      } else {
+        ctx.startActivity(i);
+      }
     } catch (Exception e) {
-      cb.onReply("No app on this phone can do that.");
+      try {
+        ctx.startActivity(i);
+      } catch (Exception e2) {
+        cb.onReply("Please allow Display over other apps so Nova can open that.");
+      }
     }
   }
 

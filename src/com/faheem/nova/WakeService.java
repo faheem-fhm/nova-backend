@@ -117,17 +117,15 @@ public class WakeService extends Service {
           waitingCmd = false;
           if (list != null && !list.isEmpty()) { executeDirect(list.get(0)); return; }
           paused = false;
-          scheduleListen(400);
+          scheduleListen(800);
           return;
         }
-        if (!checkWake(list)) scheduleListen(400);
+        if (!checkWake(list)) scheduleListen(1000);
       }
-      public void onPartialResults(Bundle b) {
-        if (!waitingCmd) checkWake(b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION));
-      }
+      public void onPartialResults(Bundle b) {}
       public void onError(int e) {
         if (waitingCmd) { waitingCmd = false; paused = false; }
-        scheduleListen(e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 1200 : 700);
+        scheduleListen(e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 1800 : 1200);
       }
       public void onReadyForSpeech(Bundle b) {}
       public void onBeginningOfSpeech() {}
@@ -140,7 +138,8 @@ public class WakeService extends Service {
       sr.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toString())
-        .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true));
+        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L));
     } catch (Exception e) { scheduleListen(1500); }
   }
 
@@ -160,7 +159,7 @@ public class WakeService extends Service {
         } else {
           waitingCmd = true;
           if (tts != null) tts.speak("Yes?", TextToSpeech.QUEUE_FLUSH, null, "nova_yes");
-          h.postDelayed(new Runnable() { public void run() { startRec(); } }, 650);
+          h.postDelayed(new Runnable() { public void run() { startRec(); } }, 950);
         }
         return true;
       }
