@@ -79,9 +79,13 @@ public class Agent {
       if (h > 23 || min > 59) { cb.onReply("That time doesn’t look right."); return; }
       cb.onReply("Setting alarm.");
       go(new Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, h).putExtra(AlarmClock.EXTRA_MINUTES, min));
+    } else if ((m = match("(?:send )?(?:a )?(?:whatsapp|wa) (?:message )?(?:to )?(.+?) (?:saying|that|:) (.+)", s)) != null) {
+      sendWhatsApp(m.group(1).trim(), m.group(2).trim());
     } else if ((m = match("(?:send )?(?:a )?(?:message|whatsapp|text) (?:saying )?(.+)", s)) != null) {
       cb.onReply("Choose who to send it to.");
-      go(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, m.group(1)), "Send with"));
+      Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, m.group(1));
+      if (s.toLowerCase(Locale.ROOT).contains("whatsapp")) i.setPackage("com.whatsapp");
+      go(Intent.createChooser(i, "Send with"));
     } else if ((m = match("(?:search|google) (?:for )?(.+)", s)) != null) {
       web(m.group(1));
     } else {
@@ -135,10 +139,46 @@ public class Agent {
     }
   }
 
+  public void sendWhatsApp(final String who, final String text) {
+    if (who.replaceAll("[\\s\\-+()]", "").matches("\\d{7,}")) {
+      openWhatsAppNumber(who, who, text);
+      return;
+    }
+    cb.onNeedPermission("android.permission.READ_CONTACTS", new Runnable() { public void run() {
+      Uri u = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(who));
+      Cursor c = ctx.getContentResolver().query(u, new String[]{"display_name", "data1"}, null, null, null);
+      String name = null, num = null;
+      if (c != null) {
+        if (c.moveToFirst()) { name = c.getString(0); num = c.getString(1); }
+        c.close();
+      }
+      if (num == null) {
+        cb.onReply("I couldn’t find " + who + " in contacts. Choose on WhatsApp.");
+        Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).setPackage("com.whatsapp");
+        go(i);
+        return;
+      }
+      openWhatsAppNumber(name, num, text);
+    }});
+  }
+
+  void openWhatsAppNumber(String label, String rawNum, String text) {
+    String digits = rawNum.replaceAll("[^0-9]", "");
+    if (digits.length() == 10) digits = "91" + digits;
+    cb.onReply("Opening WhatsApp for " + label + ".");
+    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://api.whatsapp.com/send?phone=" + digits + "&text=" + Uri.encode(text)));
+    i.setPackage("com.whatsapp");
+    go(i);
+  }
+
   void runAgentAction(String type, String val) {
     if ("open_app".equals(type)) openApp(val);
     else if ("call".equals(type)) startCall(val);
-    else if ("timer".equals(type)) {
+    else if ("whatsapp".equals(type)) {
+      String[] p = val.split("\\|", 2);
+      if (p.length == 2) sendWhatsApp(p[0].trim(), p[1].trim());
+      else go(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, val).setPackage("com.whatsapp"));
+    } else if ("timer".equals(type)) {
       try { go(new Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, Integer.parseInt(val.trim()))); } catch (Exception ignored) {}
     } else if ("alarm".equals(type)) {
       try {

@@ -14,6 +14,7 @@ PROMPT = (
     "[ACTION:call:<contact name or number>]\n"
     "[ACTION:timer:<seconds>]\n"
     "[ACTION:alarm:<HH:MM>]\n"
+    "[ACTION:whatsapp:<contact_or_number>|<message>]\n"
     "[ACTION:message:<text>]\n"
     "[ACTION:search:<query>]\n"
     "[ACTION:settings:<wifi|bluetooth|main>]\n"
