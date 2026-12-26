@@ -26,10 +26,16 @@ public class Main extends Activity {
     super.onCreate(b);
     prefs = getSharedPreferences("nova", 0); d = getResources().getDisplayMetrics().density;
     if (!prefs.contains("server")) prefs.edit().putString("server", "https://nova-backend-wwyd.onrender.com").putString("code", "nova2026").apply();
-    FrameLayout root = new FrameLayout(this); root.setBackgroundColor(0xD9050814);
+    if (Build.VERSION.SDK_INT >= 31) {
+      getWindow().addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+      WindowManager.LayoutParams wp = getWindow().getAttributes();
+      wp.setBlurBehindRadius(36);
+      getWindow().setAttributes(wp);
+    }
+    FrameLayout root = new FrameLayout(this); root.setBackgroundColor(0x55050814);
     glow = new Glow(this); root.addView(glow);
     LinearLayout col = new LinearLayout(this); col.setOrientation(1);
-    col.setPadding(dp(18), dp(42), dp(18), dp(146));
+    col.setPadding(dp(18), dp(42), dp(18), dp(138));
     LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.END);
     wakeBtn = pillButton(prefs.getBoolean("bg_wake", false) ? "Hey Nova: ON" : "Hey Nova: OFF", new View.OnClickListener() {
       public void onClick(View v) { toggleWake(); } });
@@ -44,25 +50,27 @@ public class Main extends Activity {
     top.addView(space(6));
     top.addView(pillButton("×", new View.OnClickListener() { public void onClick(View v) { finish(); } }));
     col.addView(top);
-    ScrollView scroll = new ScrollView(this); LinearLayout text = new LinearLayout(this); text.setOrientation(1);
-    text.setGravity(Gravity.BOTTOM);
-    heard = label(16, 0xFFB8C0D8); reply = label(22, 0xFFFFFFFF);
-    GradientDrawable card = new GradientDrawable(); card.setColor(0x28FFFFFF); card.setCornerRadius(dp(24));
-    card.setStroke(dp(1), 0x33FFFFFF);
-    reply.setBackground(card); reply.setPadding(dp(18), dp(16), dp(18), dp(16));
-    text.addView(heard); text.addView(reply); scroll.addView(text);
-    col.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-    GradientDrawable inBg = new GradientDrawable(); inBg.setColor(0x22FFFFFF); inBg.setCornerRadius(dp(24));
+    View spacer = new View(this);
+    col.addView(spacer, new LinearLayout.LayoutParams(-1, 0, 1));
+    GradientDrawable sheet = new GradientDrawable(); sheet.setColor(0xCC0B1022); sheet.setCornerRadius(dp(26));
+    sheet.setStroke(dp(1), 0x44FFFFFF);
+    LinearLayout cardBox = new LinearLayout(this); cardBox.setOrientation(1);
+    cardBox.setBackground(sheet); cardBox.setPadding(dp(16), dp(12), dp(16), dp(14));
+    heard = label(14, 0xFFB8C0D8); reply = label(19, 0xFFFFFFFF);
+    cardBox.addView(heard); cardBox.addView(reply);
+    GradientDrawable inBg = new GradientDrawable(); inBg.setColor(0x22FFFFFF); inBg.setCornerRadius(dp(22));
     inBg.setStroke(dp(1), 0x33FFFFFF);
     input = new EditText(this); input.setHint("Ask Nova anything…");
-    input.setBackground(inBg); input.setPadding(dp(16), dp(12), dp(16), dp(12));
+    input.setBackground(inBg); input.setPadding(dp(16), dp(10), dp(16), dp(10));
     input.setTextColor(-1); input.setHintTextColor(0xFF8891AA); input.setSingleLine();
     input.setImeOptions(EditorInfo.IME_ACTION_SEND);
     input.setOnEditorActionListener(new TextView.OnEditorActionListener() {
       public boolean onEditorAction(TextView v, int a, KeyEvent e) {
         autoClose = false;
         String s = input.getText().toString().trim(); input.setText(""); if (s.length() > 0) handle(s); return true; }});
-    col.addView(input); root.addView(col);
+    cardBox.addView(input);
+    col.addView(cardBox, new LinearLayout.LayoutParams(-1, -2));
+    root.addView(col);
     View orb = new View(this); orb.setContentDescription("Speak to Nova");
     orb.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { autoClose = false; listen(); } });
     FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(116), dp(116), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
