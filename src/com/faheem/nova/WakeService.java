@@ -67,15 +67,17 @@ public class WakeService extends Service {
   void muteBeepsBriefly() {
     if (am == null || waitingCmd || am.isMusicActive()) return;
     try {
+      am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0);
       am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0);
       am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0);
     } catch (Exception ignored) {}
-    h.postDelayed(new Runnable() { public void run() { unmuteBeeps(); } }, 500);
+    h.postDelayed(new Runnable() { public void run() { unmuteBeeps(); } }, 700);
   }
 
   void unmuteBeeps() {
     if (am == null) return;
     try {
+      am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0);
       am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0);
       am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0);
     } catch (Exception ignored) {}
@@ -112,6 +114,7 @@ public class WakeService extends Service {
     sr = SpeechRecognizer.createSpeechRecognizer(this);
     sr.setRecognitionListener(new RecognitionListener() {
       public void onResults(Bundle b) {
+        muteBeepsBriefly();
         ArrayList<String> list = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
         if (waitingCmd) {
           waitingCmd = false;
@@ -124,6 +127,7 @@ public class WakeService extends Service {
       }
       public void onPartialResults(Bundle b) {}
       public void onError(int e) {
+        muteBeepsBriefly();
         if (waitingCmd) { waitingCmd = false; paused = false; }
         scheduleListen(e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 1800 : 1200);
       }
@@ -131,7 +135,7 @@ public class WakeService extends Service {
       public void onBeginningOfSpeech() {}
       public void onRmsChanged(float r) {}
       public void onBufferReceived(byte[] x) {}
-      public void onEndOfSpeech() {}
+      public void onEndOfSpeech() { muteBeepsBriefly(); }
       public void onEvent(int a, Bundle x) {}
     });
     try {
