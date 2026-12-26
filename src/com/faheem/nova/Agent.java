@@ -1,0 +1,178 @@
+package com.faheem.nova;
+import android.content.*;
+import android.content.pm.*;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.*;
+import org.json.*;
+import java.net.*;
+import java.util.*;
+import java.util.regex.*;
+
+public class Agent {
+  public interface Callback {
+    void onStatus(String text);
+    void onReply(String text);
+    void onNeedPermission(String perm, Runnable after);
+  }
+
+  final Context ctx;
+  final SharedPreferences prefs;
+  final Callback cb;
+
+  public Agent(Context ctx, Callback cb) {
+    this.ctx = ctx.getApplicationContext();
+    this.prefs = this.ctx.getSharedPreferences("nova", 0);
+    this.cb = cb;
+  }
+
+  void go(Intent i) {
+    try {
+      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      ctx.startActivity(i);
+    } catch (Exception e) {
+      cb.onReply("No app on this phone can do that.");
+    }
+  }
+
+  Matcher match(String re, String s) {
+    Matcher m = Pattern.compile(re, Pattern.CASE_INSENSITIVE).matcher(s);
+    return m.matches() ? m : null;
+  }
+
+  public void handle(String s) {
+    Matcher m;
+    s = s.replaceFirst("(?i)^(hey |ok )?nova[, ]*", "").replaceAll("[.?!]+$", "").trim();
+    if (s.length() == 0) return;
+
+    if (match("(?:answer|attend|accept|pick up)(?: the| my)?(?: phone)? ?call", s) != null) {
+      cb.onNeedPermission("android.permission.ANSWER_PHONE_CALLS", new Runnable() { public void run() {
+        try { Object t = ctx.getSystemService("telecom"); t.getClass().getMethod("acceptRingingCall").invoke(t); cb.onReply("Answering call."); }
+        catch (Exception e) { cb.onReply("This phone won’t let me answer calls."); }
+      }});
+      return;
+    }
+
+    s = s.replaceFirst("(?i)^set (?:a |an )?(\\d+)[ -](second|minute|hour) timer$", "set timer for $1 $2s");
+    if ((m = match("(?:open|launch) (.+)", s)) != null) {
+      openApp(m.group(1));
+    } else if ((m = match("call (.+)", s)) != null) {
+      startCall(m.group(1));
+    } else if ((m = match(".*timer (?:for )?(\\d+) *(second|minute|hour)s?", s)) != null) {
+      int n = Integer.parseInt(m.group(1)); String u = m.group(2).toLowerCase();
+      cb.onReply("Setting timer.");
+      go(new Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, n * (u.equals("hour") ? 3600 : u.equals("minute") ? 60 : 1)));
+    } else if ((m = match(".*alarm (?:for |at )?(\\d{1,2})(?:[: ](\\d{2}))? *(?:([ap])\\.? ?m\\.?)?", s.matches("(?i).*[ap]\\.m") ? s + "." : s)) != null) {
+      int h = Integer.parseInt(m.group(1)), min = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
+      if (m.group(3) != null) h = h % 12 + (m.group(3).equalsIgnoreCase("p") ? 12 : 0);
+      if (h > 23 || min > 59) { cb.onReply("That time doesn’t look right."); return; }
+      cb.onReply("Setting alarm.");
+      go(new Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, h).putExtra(AlarmClock.EXTRA_MINUTES, min));
+    } else if ((m = match("(?:send )?(?:a )?(?:message|whatsapp|text) (?:saying )?(.+)", s)) != null) {
+      cb.onReply("Choose who to send it to.");
+      go(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, m.group(1)), "Send with"));
+    } else if ((m = match("(?:search|google) (?:for )?(.+)", s)) != null) {
+      web(m.group(1));
+    } else {
+      chat(s);
+    }
+  }
+
+  public void web(String q) {
+    cb.onReply("Searching for " + q + ".");
+    go(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q))));
+  }
+
+  public void openApp(String name) {
+    PackageManager pm = ctx.getPackageManager();
+    String want = name.toLowerCase(Locale.ROOT).replace(" ", ""), pkg = null;
+    for (ResolveInfo r : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+      String n = r.loadLabel(pm).toString().toLowerCase(Locale.ROOT).replace(" ", "");
+      if (n.equals(want)) { pkg = r.activityInfo.packageName; break; }
+      if (pkg == null && n.contains(want)) pkg = r.activityInfo.packageName;
+    }
+    if (pkg == null) { cb.onReply(name + " isn’t installed."); return; }
+    Intent launch = pm.getLaunchIntentForPackage(pkg);
+    if (launch == null) { cb.onReply("Cannot open " + name + "."); return; }
+    cb.onReply("Opening " + name + ".");
+    go(launch);
+  }
+
+  public void startCall(final String who) {
+    if (who.replaceAll("[\\s\\-+()]", "").matches("\\d{3,}")) {
+      final Uri tel = Uri.fromParts("tel", who, null);
+      cb.onNeedPermission("android.permission.CALL_PHONE", new Runnable() { public void run() {
+        cb.onReply("Calling " + who + ".");
+        go(new Intent(Intent.ACTION_CALL, tel));
+      }});
+    } else {
+      cb.onNeedPermission("android.permission.READ_CONTACTS", new Runnable() { public void run() {
+        Uri u = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(who));
+        Cursor c = ctx.getContentResolver().query(u, new String[]{"display_name", "data1"}, null, null, null);
+        String name = null, num = null;
+        if (c != null) {
+          if (c.moveToFirst()) { name = c.getString(0); num = c.getString(1); }
+          c.close();
+        }
+        if (num == null) { cb.onReply("I couldn’t find " + who + " in your contacts."); return; }
+        final String dName = name; final Uri tel = Uri.fromParts("tel", num, null);
+        cb.onNeedPermission("android.permission.CALL_PHONE", new Runnable() { public void run() {
+          cb.onReply("Calling " + dName + ".");
+          go(new Intent(Intent.ACTION_CALL, tel));
+        }});
+      }});
+    }
+  }
+
+  void runAgentAction(String type, String val) {
+    if ("open_app".equals(type)) openApp(val);
+    else if ("call".equals(type)) startCall(val);
+    else if ("timer".equals(type)) {
+      try { go(new Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, Integer.parseInt(val.trim()))); } catch (Exception ignored) {}
+    } else if ("alarm".equals(type)) {
+      try {
+        String[] p = val.trim().split(":");
+        go(new Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, Integer.parseInt(p[0])).putExtra(AlarmClock.EXTRA_MINUTES, Integer.parseInt(p[1])));
+      } catch (Exception ignored) {}
+    } else if ("message".equals(type)) {
+      go(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, val), "Send with"));
+    } else if ("search".equals(type)) {
+      web(val);
+    } else if ("settings".equals(type)) {
+      String v = val.toLowerCase(Locale.ROOT);
+      if (v.contains("wifi")) go(new Intent(Settings.ACTION_WIFI_SETTINGS));
+      else if (v.contains("blue")) go(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+      else go(new Intent(Settings.ACTION_SETTINGS));
+    }
+  }
+
+  public void chat(final String q) {
+    final String server = prefs.getString("server", "https://nova-backend-wwyd.onrender.com");
+    final String code = prefs.getString("code", "nova2026");
+    if (server.length() == 0) { web(q); return; }
+    cb.onStatus("Thinking…");
+    new Thread() { public void run() {
+      String out;
+      try {
+        HttpURLConnection h = (HttpURLConnection) new URL(server + "/chat").openConnection();
+        h.setConnectTimeout(90000); h.setReadTimeout(90000); h.setDoOutput(true);
+        h.setRequestProperty("Content-Type", "application/json"); h.setRequestProperty("X-Access-Code", code);
+        h.getOutputStream().write(new JSONObject().put("message", q).toString().getBytes("UTF-8"));
+        int status = h.getResponseCode();
+        if (status == 200) out = new JSONObject(new Scanner(h.getInputStream(), "UTF-8").useDelimiter("\\A").next()).getString("reply");
+        else if (status == 401) out = "Wrong access code. Check Settings.";
+        else if (status == 429) out = "Today’s question limit is used up.";
+        else out = "Server returned error " + status + ".";
+      } catch (Exception e) { out = "I couldn’t reach the server."; }
+      final String raw = out;
+      Matcher am = Pattern.compile("\\[ACTION:([a-z_]+):([^\\]]+)\\]").matcher(raw);
+      if (am.find()) {
+        String clean = raw.replace(am.group(0), "").trim();
+        cb.onReply(clean.length() > 0 ? clean : "Done.");
+        runAgentAction(am.group(1), am.group(2).trim());
+      } else {
+        cb.onReply(raw);
+      }
+    }}.start();
+  }
+}

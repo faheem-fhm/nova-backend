@@ -2,7 +2,6 @@ package com.faheem.nova;
 import android.app.*;
 import android.content.*;
 import android.content.pm.*;
-import android.database.Cursor;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.*;
@@ -12,15 +11,13 @@ import android.speech.tts.TextToSpeech;
 import android.view.*;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
-import org.json.*;
-import java.net.*;
 import java.util.*;
-import java.util.regex.*;
 
 public class Main extends Activity {
   Glow glow; TextView heard, reply; EditText input; SpeechRecognizer sr; TextToSpeech tts;
   SharedPreferences prefs; Runnable afterGrant; float d;
   Button wakeBtn; boolean autoClose = false; Handler ui = new Handler(Looper.getMainLooper());
+  Agent agent;
 
   public void onCreate(Bundle b) {
     super.onCreate(b);
@@ -32,6 +29,18 @@ public class Main extends Activity {
       wp.setBlurBehindRadius(36);
       getWindow().setAttributes(wp);
     }
+    agent = new Agent(this, new Agent.Callback() {
+      public void onStatus(final String text) {
+        ui.post(new Runnable() { public void run() { if (!isDestroyed()) { reply.setText(text); glow.level = 0.5f; } } });
+      }
+      public void onReply(final String text) {
+        ui.post(new Runnable() { public void run() { glow.level = 0.15f; if (!isDestroyed()) say(text); } });
+      }
+      public void onNeedPermission(final String perm, final Runnable after) {
+        ui.post(new Runnable() { public void run() { need(perm, after); } });
+      }
+    });
+
     FrameLayout root = new FrameLayout(this); root.setBackgroundColor(0x55050814);
     glow = new Glow(this); root.addView(glow);
     LinearLayout col = new LinearLayout(this); col.setOrientation(1);
@@ -77,27 +86,17 @@ public class Main extends Activity {
     lp.bottomMargin = dp(20); root.addView(orb, lp);
     setContentView(root);
     tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() { public void onInit(int s) {} });
-    reply.setText("Hi, I’m Nova. Tap “Hey Nova” to enable background voice wake, or tap the orb to speak.");
+    reply.setText("Hi, I’m Nova. Tap “Hey Nova” for silent background voice actions, or tap the orb.");
     if (prefs.getBoolean("bg_wake", false)) startWakeService("PAUSE");
-    handleLaunchIntent(getIntent());
+    if (checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED) {
+      ui.postDelayed(new Runnable() { public void run() { listen(); } }, 220);
+    }
   }
 
   protected void onNewIntent(Intent intent) {
     super.onNewIntent(intent);
-    setIntent(intent);
     if (prefs.getBoolean("bg_wake", false)) startWakeService("PAUSE");
-    handleLaunchIntent(intent);
-  }
-
-  void handleLaunchIntent(Intent intent) {
-    if (intent != null && intent.getBooleanExtra("from_wake", false)) {
-      autoClose = true;
-      String cmd = intent.getStringExtra("wake_cmd");
-      if (cmd != null && cmd.length() > 0) { handle(cmd); return; }
-    }
-    if (checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED) {
-      ui.postDelayed(new Runnable() { public void run() { listen(); } }, 220);
-    }
+    if (checkSelfPermission("android.permission.RECORD_AUDIO") == PackageManager.PERMISSION_GRANTED) listen();
   }
 
   void toggleWake() {
@@ -110,7 +109,7 @@ public class Main extends Activity {
     }
     new AlertDialog.Builder(this)
       .setTitle("Allow background \"Hey Nova\"?")
-      .setMessage("Before running in the background, Nova needs your permission for:\n\n1. Microphone (to hear \"Hey Nova\")\n2. Display over other apps (to pop up over your screen)\n3. Notifications (for the active listener badge)")
+      .setMessage("Nova will listen quietly in the background without opening the app. When you say \"Hey Nova\", it will run your action directly and go right back to standby.\n\nRequires Microphone, Notifications, and Display over other apps.")
       .setNegativeButton("Cancel", null)
       .setPositiveButton("Allow", new DialogInterface.OnClickListener() {
         public void onClick(DialogInterface x, int i) { enableWakeWithPermissions(); }
@@ -140,7 +139,7 @@ public class Main extends Activity {
     prefs.edit().putBoolean("bg_wake", true).apply();
     wakeBtn.setText("Hey Nova: ON");
     startWakeService("PAUSE");
-    say("Background Hey Nova is enabled. When you close Nova, just say Hey Nova anytime.");
+    say("Background Hey Nova is enabled. Close Nova and say Hey Nova anytime.");
   }
 
   void startWakeService(String action) {
@@ -164,18 +163,6 @@ public class Main extends Activity {
   void say(String s) {
     reply.setText(s);
     if (tts != null) tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "nova");
-    scheduleAutoClose();
-  }
-
-  void scheduleAutoClose() {
-    if (!autoClose) return;
-    ui.postDelayed(new Runnable() {
-      public void run() {
-        if (!autoClose || isDestroyed()) return;
-        if (tts != null && tts.isSpeaking()) ui.postDelayed(this, 600);
-        else finish();
-      }
-    }, 1500);
   }
 
   void askAllPermissions() {
@@ -210,8 +197,8 @@ public class Main extends Activity {
         public void onReadyForSpeech(Bundle b) { heard.setText("Listening…"); glow.level = 0.55f; }
         public void onRmsChanged(float r) { glow.level = Math.max(0.25f, Math.min(1, r / 9)); }
         public void onPartialResults(Bundle b) { ArrayList<String> l = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION); if (l != null && l.size() > 0) heard.setText(l.get(0)); }
-        public void onResults(Bundle b) { glow.level = 0.15f; ArrayList<String> l = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION); if (l != null && l.size() > 0) handle(l.get(0)); else scheduleAutoClose(); }
-        public void onError(int e) { glow.level = 0.15f; heard.setText("Tap the orb to speak"); scheduleAutoClose(); }
+        public void onResults(Bundle b) { glow.level = 0.15f; ArrayList<String> l = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION); if (l != null && l.size() > 0) handle(l.get(0)); }
+        public void onError(int e) { glow.level = 0.15f; heard.setText("Tap the orb to speak"); }
         public void onBeginningOfSpeech() {} public void onEndOfSpeech() {} public void onBufferReceived(byte[] x) {} public void onEvent(int a, Bundle x) {}
       });
       sr.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -222,133 +209,7 @@ public class Main extends Activity {
   }
 
   void go(Intent i) { try { startActivity(i); } catch (Exception e) { say("No app on this phone can do that."); } }
-  Matcher match(String re, String s) { Matcher m = Pattern.compile(re, Pattern.CASE_INSENSITIVE).matcher(s); return m.matches() ? m : null; }
-
-  void handle(String s) {
-    heard.setText(s); Matcher m;
-    s = s.replaceFirst("(?i)^(hey |ok )?nova[, ]*", "").replaceAll("[.?!]+$", "");
-    if (match("(?:answer|attend|accept|pick up)(?: the| my)?(?: phone)? ?call", s) != null) {
-      need("android.permission.ANSWER_PHONE_CALLS", new Runnable() { public void run() {
-        try { Object t = getSystemService("telecom"); t.getClass().getMethod("acceptRingingCall").invoke(t); say("Answering, if a call is ringing."); }
-        catch (Exception e) { say("This phone won’t let me answer calls."); } } });
-      return;
-    }
-    s = s.replaceFirst("(?i)^set (?:a |an )?(\\d+)[ -](second|minute|hour) timer$", "set timer for $1 $2s");
-    if ((m = match("(?:open|launch) (.+)", s)) != null) {
-      final String name = m.group(1);
-      if (prefs.getBoolean("apps", true)) openApp(name);
-      else new AlertDialog.Builder(this).setTitle("Allow app access?").setMessage("Nova will look through your installed apps to open the one you ask for.")
-        .setNegativeButton("Don’t allow", null).setPositiveButton("Allow", new DialogInterface.OnClickListener() {
-          public void onClick(DialogInterface x, int i) { prefs.edit().putBoolean("apps", true).apply(); openApp(name); } }).show();
-    } else if ((m = match("call (.+)", s)) != null) {
-      startCall(m.group(1));
-    } else if ((m = match(".*timer (?:for )?(\\d+) *(second|minute|hour)s?", s)) != null) {
-      int n = Integer.parseInt(m.group(1)); String u = m.group(2).toLowerCase();
-      say("Opening your timer.");
-      go(new Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, n * (u.equals("hour") ? 3600 : u.equals("minute") ? 60 : 1)));
-    } else if ((m = match(".*alarm (?:for |at )?(\\d{1,2})(?:[: ](\\d{2}))? *(?:([ap])\\.? ?m\\.?)?", s.matches("(?i).*[ap]\\.m") ? s + "." : s)) != null) {
-      int h = Integer.parseInt(m.group(1)), min = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
-      if (m.group(3) != null) h = h % 12 + (m.group(3).equalsIgnoreCase("p") ? 12 : 0);
-      if (h > 23 || min > 59) { say("That time doesn’t look right."); return; }
-      say("Opening your alarm.");
-      go(new Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, h).putExtra(AlarmClock.EXTRA_MINUTES, min));
-    } else if ((m = match("(?:send )?(?:a )?(?:message|whatsapp|text) (?:saying )?(.+)", s)) != null) {
-      say("Choose who to send it to.");
-      go(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, m.group(1)), "Send with"));
-    } else if ((m = match("(?:search|google) (?:for )?(.+)", s)) != null) web(m.group(1));
-    else chat(s);
-  }
-
-  void startCall(final String who) {
-    if (who.replaceAll("[\\s\\-+()]", "").matches("\\d{3,}")) {
-      final Uri tel = Uri.fromParts("tel", who, null);
-      need("android.permission.CALL_PHONE", new Runnable() { public void run() { say("Calling " + who + "."); go(new Intent(Intent.ACTION_CALL, tel)); } });
-    } else {
-      need("android.permission.READ_CONTACTS", new Runnable() { public void run() { call(who); } });
-    }
-  }
-
-  void web(String q) { go(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q)))); }
-
-  void openApp(String name) {
-    PackageManager pm = getPackageManager(); String want = name.toLowerCase().replace(" ", ""), pkg = null;
-    for (ResolveInfo r : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
-      String n = r.loadLabel(pm).toString().toLowerCase().replace(" ", "");
-      if (n.equals(want)) { pkg = r.activityInfo.packageName; break; }
-      if (pkg == null && n.contains(want)) pkg = r.activityInfo.packageName;
-    }
-    if (pkg == null) { say(name + " isn’t installed."); return; }
-    say("Opening " + name + "."); go(pm.getLaunchIntentForPackage(pkg));
-  }
-
-  void call(String who) {
-    Uri u = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(who));
-    Cursor c = getContentResolver().query(u, new String[]{"display_name", "data1"}, null, null, null);
-    final ArrayList<String> names = new ArrayList<String>(), nums = new ArrayList<String>();
-    while (c != null && c.moveToNext()) { names.add(c.getString(0) + "\n" + c.getString(1)); nums.add(c.getString(1)); }
-    if (c != null) c.close();
-    if (nums.isEmpty()) { say("I couldn’t find " + who + " in your contacts."); return; }
-    say("Tap the number to call.");
-    new AlertDialog.Builder(this).setTitle("Call whom?").setItems(names.toArray(new String[0]), new DialogInterface.OnClickListener() {
-      public void onClick(DialogInterface x, int i) { final Uri tel = Uri.fromParts("tel", nums.get(i), null);
-        need("android.permission.CALL_PHONE", new Runnable() { public void run() { go(new Intent(Intent.ACTION_CALL, tel)); } }); }
-    }).setNegativeButton("Cancel", null).show();
-  }
-
-  void runAgentAction(String type, String val) {
-    if ("open_app".equals(type)) openApp(val);
-    else if ("call".equals(type)) startCall(val);
-    else if ("timer".equals(type)) {
-      try { go(new Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, Integer.parseInt(val.trim()))); } catch (Exception ignored) {}
-    } else if ("alarm".equals(type)) {
-      try {
-        String[] p = val.trim().split(":");
-        go(new Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, Integer.parseInt(p[0])).putExtra(AlarmClock.EXTRA_MINUTES, Integer.parseInt(p[1])));
-      } catch (Exception ignored) {}
-    } else if ("message".equals(type)) {
-      go(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, val), "Send with"));
-    } else if ("search".equals(type)) {
-      web(val);
-    } else if ("settings".equals(type)) {
-      String v = val.toLowerCase();
-      if (v.contains("wifi")) go(new Intent(Settings.ACTION_WIFI_SETTINGS));
-      else if (v.contains("blue")) go(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
-      else go(new Intent(Settings.ACTION_SETTINGS));
-    }
-  }
-
-  void chat(final String q) {
-    final String server = prefs.getString("server", ""), code = prefs.getString("code", "");
-    if (server.length() == 0) { say("Add the server address in Settings for AI answers. Searching the web for now."); web(q); return; }
-    reply.setText("Thinking…"); glow.level = 0.5f;
-    new Thread() { public void run() {
-      String out;
-      try {
-        HttpURLConnection h = (HttpURLConnection) new URL(server + "/chat").openConnection();
-        h.setConnectTimeout(90000); h.setReadTimeout(90000); h.setDoOutput(true);
-        h.setRequestProperty("Content-Type", "application/json"); h.setRequestProperty("X-Access-Code", code);
-        h.getOutputStream().write(new JSONObject().put("message", q).toString().getBytes("UTF-8"));
-        int status = h.getResponseCode();
-        if (status == 200) out = new JSONObject(new Scanner(h.getInputStream(), "UTF-8").useDelimiter("\\A").next()).getString("reply");
-        else if (status == 401) out = "Wrong access code. Check Settings.";
-        else if (status == 429) out = "Today’s question limit is used up. Try again tomorrow.";
-        else out = "The server returned error " + status + ".";
-      } catch (Exception e) { out = "I couldn’t reach the server. Check your internet and the address in Settings."; }
-      final String raw = out;
-      runOnUiThread(new Runnable() { public void run() {
-        glow.level = 0.15f;
-        if (isDestroyed()) return;
-        Matcher am = Pattern.compile("\\[ACTION:([a-z_]+):([^\\]]+)\\]").matcher(raw);
-        if (am.find()) {
-          String clean = raw.replace(am.group(0), "").trim();
-          say(clean.length() > 0 ? clean : "Done.");
-          runAgentAction(am.group(1), am.group(2).trim());
-        } else {
-          say(raw);
-        }
-      }});
-    }}.start();
-  }
+  void handle(String s) { heard.setText(s); agent.handle(s); }
 
   EditText field(String hint, String key, int type) { EditText e = new EditText(this); e.setHint(hint); e.setInputType(type); e.setText(prefs.getString(key, "")); return e; }
   void settings() {
