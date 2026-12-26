@@ -118,19 +118,28 @@ public class WakeService extends Service {
           if (rec.getState() != AudioRecord.STATE_INITIALIZED) { vadRunning = false; return; }
           short[] buf = new short[1600];
           rec.startRecording();
+          double noise = 400;
+          int hits = 0;
           while (vadRunning && active && !paused) {
             int n = rec.read(buf, 0, buf.length);
             if (n > 0) {
               long sum = 0;
               for (int i = 0; i < n; i++) sum += (long) buf[i] * buf[i];
               double rms = Math.sqrt((double) sum / n);
-              if (rms > 950) {
-                vadRunning = false;
-                try { rec.stop(); } catch (Exception ignored) {}
-                try { rec.release(); } catch (Exception ignored) {}
-                rec = null;
-                h.post(new Runnable() { public void run() { startRec(); } });
-                return;
+              double thresh = Math.max(1800.0, noise * 3.0);
+              if (rms > thresh) {
+                hits++;
+                if (hits >= 3) {
+                  vadRunning = false;
+                  try { rec.stop(); } catch (Exception ignored) {}
+                  try { rec.release(); } catch (Exception ignored) {}
+                  rec = null;
+                  h.post(new Runnable() { public void run() { startRec(); } });
+                  return;
+                }
+              } else {
+                hits = 0;
+                noise = noise * 0.92 + rms * 0.08;
               }
             }
           }
@@ -163,34 +172,34 @@ public class WakeService extends Service {
     if (!SpeechRecognizer.isRecognitionAvailable(this)) { return; }
     stopVad();
     stopRec();
-    muteBeepsBriefly(1500);
+    muteBeepsBriefly(8000);
     sr = SpeechRecognizer.createSpeechRecognizer(this);
     sr.setRecognitionListener(new RecognitionListener() {
       public void onResults(Bundle b) {
-        muteBeepsBriefly(1000);
+        muteBeepsBriefly(800);
         ArrayList<String> list = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
         if (waitingCmd) {
           waitingCmd = false;
           if (list != null && !list.isEmpty()) { executeDirect(list.get(0)); return; }
           paused = false;
-          h.postDelayed(new Runnable() { public void run() { startVad(); } }, 600);
+          h.postDelayed(new Runnable() { public void run() { startVad(); } }, 900);
           return;
         }
         if (!checkWake(list)) {
-          h.postDelayed(new Runnable() { public void run() { startVad(); } }, 600);
+          h.postDelayed(new Runnable() { public void run() { startVad(); } }, 900);
         }
       }
       public void onPartialResults(Bundle b) {}
       public void onError(int e) {
-        muteBeepsBriefly(1000);
+        muteBeepsBriefly(800);
         if (waitingCmd) { waitingCmd = false; paused = false; }
-        h.postDelayed(new Runnable() { public void run() { startVad(); } }, 800);
+        h.postDelayed(new Runnable() { public void run() { startVad(); } }, 1000);
       }
       public void onReadyForSpeech(Bundle b) {}
       public void onBeginningOfSpeech() {}
       public void onRmsChanged(float r) {}
       public void onBufferReceived(byte[] x) {}
-      public void onEndOfSpeech() { muteBeepsBriefly(1000); }
+      public void onEndOfSpeech() {}
       public void onEvent(int a, Bundle x) {}
     });
     h.postDelayed(new Runnable() { public void run() {
