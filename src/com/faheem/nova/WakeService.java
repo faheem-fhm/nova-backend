@@ -64,14 +64,14 @@ public class WakeService extends Service {
     return START_STICKY;
   }
 
-  void muteBeepsBriefly() {
+  void muteBeepsBriefly(long ms) {
     if (am == null || waitingCmd || am.isMusicActive()) return;
     try {
       am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0);
       am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0);
       am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0);
     } catch (Exception ignored) {}
-    h.postDelayed(new Runnable() { public void run() { unmuteBeeps(); } }, 700);
+    h.postDelayed(new Runnable() { public void run() { unmuteBeeps(); } }, ms);
   }
 
   void unmuteBeeps() {
@@ -110,41 +110,44 @@ public class WakeService extends Service {
     if (checkSelfPermission("android.permission.RECORD_AUDIO") != PackageManager.PERMISSION_GRANTED) { stopSelf(); return; }
     if (!SpeechRecognizer.isRecognitionAvailable(this)) { scheduleListen(5000); return; }
     stopRec();
-    muteBeepsBriefly();
+    muteBeepsBriefly(1400);
     sr = SpeechRecognizer.createSpeechRecognizer(this);
     sr.setRecognitionListener(new RecognitionListener() {
       public void onResults(Bundle b) {
-        muteBeepsBriefly();
+        muteBeepsBriefly(900);
         ArrayList<String> list = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
         if (waitingCmd) {
           waitingCmd = false;
           if (list != null && !list.isEmpty()) { executeDirect(list.get(0)); return; }
           paused = false;
-          scheduleListen(800);
+          scheduleListen(1200);
           return;
         }
-        if (!checkWake(list)) scheduleListen(1000);
+        if (!checkWake(list)) scheduleListen(1500);
       }
       public void onPartialResults(Bundle b) {}
       public void onError(int e) {
-        muteBeepsBriefly();
+        muteBeepsBriefly(900);
         if (waitingCmd) { waitingCmd = false; paused = false; }
-        scheduleListen(e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 1800 : 1200);
+        scheduleListen(e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 2000 : 1500);
       }
       public void onReadyForSpeech(Bundle b) {}
       public void onBeginningOfSpeech() {}
       public void onRmsChanged(float r) {}
       public void onBufferReceived(byte[] x) {}
-      public void onEndOfSpeech() { muteBeepsBriefly(); }
+      public void onEndOfSpeech() { muteBeepsBriefly(900); }
       public void onEvent(int a, Bundle x) {}
     });
-    try {
-      sr.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toString())
-        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
-        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L));
-    } catch (Exception e) { scheduleListen(1500); }
+    h.postDelayed(new Runnable() { public void run() {
+      if (!active || paused || sr == null) return;
+      try {
+        sr.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+          .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+          .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toString())
+          .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+          .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L));
+      } catch (Exception e) { scheduleListen(1500); }
+    }}, 80);
   }
 
   boolean checkWake(ArrayList<String> list) {
