@@ -16,6 +16,7 @@ public class WakeService extends Service {
   Handler h, muteH;
   Thread vadThread;
   Runnable pendingCallConfirm;
+  PowerManager.WakeLock wakeLock;
   volatile boolean active = false, paused = false, waitingCmd = false, vadRunning = false;
 
   final Runnable unmuteTask = new Runnable() {
@@ -27,6 +28,11 @@ public class WakeService extends Service {
     h = new Handler(Looper.getMainLooper());
     muteH = new Handler(Looper.getMainLooper());
     am = (AudioManager) getSystemService(AUDIO_SERVICE);
+    PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+    if (pm != null) {
+      wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Nova:WakeService");
+      wakeLock.setReferenceCounted(false);
+    }
     tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() { public void onInit(int s) {} });
     agent = new Agent(this, new Agent.Callback() {
       public void onStatus(String text) {}
@@ -82,13 +88,30 @@ public class WakeService extends Service {
 
   public int onStartCommand(Intent intent, int flags, int startId) {
     String act = intent != null ? intent.getAction() : null;
-    if ("STOP".equals(act)) { active = false; stopVad(); stopRec(); unmuteBeeps(); stopSelf(); return START_NOT_STICKY; }
+    if ("STOP".equals(act)) { active = false; releaseWakeLock(); stopVad(); stopRec(); unmuteBeeps(); stopSelf(); return START_NOT_STICKY; }
     if ("PAUSE".equals(act)) { paused = true; stopVad(); stopRec(); unmuteBeeps(); return START_STICKY; }
     paused = false;
     active = true;
     waitingCmd = false;
+    acquireWakeLock();
     startVad();
     return START_STICKY;
+  }
+
+  void acquireWakeLock() {
+    try { if (wakeLock != null && !wakeLock.isHeld()) wakeLock.acquire(); } catch (Exception ignored) {}
+  }
+
+  void releaseWakeLock() {
+    try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Exception ignored) {}
+  }
+
+  public void onTaskRemoved(Intent rootIntent) {
+    if (active && getSharedPreferences("nova", 0).getBoolean("bg_wake", false)) {
+      Intent restart = new Intent(getApplicationContext(), WakeService.class);
+      startForegroundService(restart);
+    }
+    super.onTaskRemoved(rootIntent);
   }
 
   void muteBeepsBriefly(long ms) {
@@ -136,7 +159,11 @@ public class WakeService extends Service {
         AudioRecord rec = null;
         try {
           rec = new AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
-          if (rec.getState() != AudioRecord.STATE_INITIALIZED) { vadRunning = false; return; }
+          if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
+            vadRunning = false;
+            h.postDelayed(new Runnable() { public void run() { startVad(); } }, 2000);
+            return;
+          }
           short[] buf = new short[640];
           rec.startRecording();
           double noise = 220;
@@ -251,14 +278,17 @@ public class WakeService extends Service {
       public void onEndOfSpeech() {}
       public void onEvent(int a, Bundle x) {}
     });
-    try {
-      sr.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toString())
-        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
-        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
-        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L));
-    } catch (Exception e) { h.postDelayed(new Runnable() { public void run() { startVad(); } }, 1000); }
+    h.postDelayed(new Runnable() { public void run() {
+      if (!active || paused || sr == null) return;
+      try {
+        sr.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+          .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+          .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toString())
+          .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+          .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+          .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L));
+      } catch (Exception e) { h.postDelayed(new Runnable() { public void run() { startVad(); } }, 1000); }
+    }}, 60);
   }
 
   boolean checkWake(ArrayList<String> list) {
@@ -299,6 +329,7 @@ public class WakeService extends Service {
 
   public void onDestroy() {
     active = false;
+    releaseWakeLock();
     stopVad();
     stopRec();
     unmuteBeeps();

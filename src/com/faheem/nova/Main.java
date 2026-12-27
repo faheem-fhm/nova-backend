@@ -149,6 +149,12 @@ public class Main extends Activity {
       go(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
       return;
     }
+    PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+    if (Build.VERSION.SDK_INT >= 23 && pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+      try {
+        startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+      } catch (Exception ignored) {}
+    }
     prefs.edit().putBoolean("bg_wake", true).apply();
     wakeBtn.setText("Hey Nova: ON");
     startWakeService("PAUSE");

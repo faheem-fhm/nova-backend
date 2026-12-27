@@ -74,7 +74,7 @@ public class Agent {
       int n = Integer.parseInt(m.group(1)); String u = m.group(2).toLowerCase();
       cb.onReply("Setting timer.");
       go(new Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, n * (u.equals("hour") ? 3600 : u.equals("minute") ? 60 : 1)));
-    } else if ((m = match(".*alarm (?:for |at )?(\\d{1,2})(?:[: ](\\d{2}))? *(?:([ap])\\.? ?m\\.?)?", s.matches("(?i).*[ap]\\.m") ? s + "." : s)) != null) {
+    } else if ((m = match(".*(?:alarm|wake(?: me)? up) (?:for |at |time )?(\\d{1,2})(?:[: ](\\d{2}))? *(?:([ap])\\.? ?m\\.?)?", s.matches("(?i).*[ap]\\.m") ? s + "." : s)) != null) {
       int h = Integer.parseInt(m.group(1)), min = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
       if (m.group(3) != null) h = h % 12 + (m.group(3).equalsIgnoreCase("p") ? 12 : 0);
       if (h > 23 || min > 59) { cb.onReply("That time doesn’t look right."); return; }
