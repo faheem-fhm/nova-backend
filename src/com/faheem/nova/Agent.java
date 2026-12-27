@@ -14,6 +14,7 @@ public class Agent {
     void onStatus(String text);
     void onReply(String text);
     void onNeedPermission(String perm, Runnable after);
+    void onConfirmCall(String name, String number, Runnable proceed);
   }
 
   final Context ctx;
@@ -80,6 +81,10 @@ public class Agent {
       cb.onReply("Setting alarm.");
       go(new Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, h).putExtra(AlarmClock.EXTRA_MINUTES, min));
     } else if ((m = match("(?:send )?(?:a )?(?:whatsapp|wa) (?:message )?(?:to )?(.+?) (?:saying|that|:) (.+)", s)) != null) {
+      sendWhatsApp(m.group(1).trim(), m.group(2).trim());
+    } else if ((m = match("(?:send )?(.+?) to (.+?) (?:on|in) whatsapp", s)) != null) {
+      sendWhatsApp(m.group(2).trim(), m.group(1).trim());
+    } else if ((m = match("(?:whatsapp|message) (.+?) (?:on whatsapp )?(?:saying )?(.+)", s)) != null) {
       sendWhatsApp(m.group(1).trim(), m.group(2).trim());
     } else if ((m = match("(?:send )?(?:a )?(?:message|whatsapp|text) (?:saying )?(.+)", s)) != null) {
       cb.onReply("Choose who to send it to.");
@@ -187,18 +192,20 @@ public class Agent {
     }});
   }
 
-  void placePhoneCall(final String label, String num) {
+  void placePhoneCall(final String label, final String num) {
     final Uri tel = Uri.fromParts("tel", num, null);
     cb.onNeedPermission("android.permission.CALL_PHONE", new Runnable() { public void run() {
-      cb.onReply("Calling " + label + ".");
-      try {
-        android.telecom.TelecomManager tm = (android.telecom.TelecomManager) ctx.getSystemService(Context.TELECOM_SERVICE);
-        if (tm != null) {
-          tm.placeCall(tel, new android.os.Bundle());
-          return;
-        }
-      } catch (Exception ignored) {}
-      go(new Intent(Intent.ACTION_CALL, tel));
+      cb.onConfirmCall(label, num, new Runnable() { public void run() {
+        cb.onReply("Calling " + label + ".");
+        try {
+          android.telecom.TelecomManager tm = (android.telecom.TelecomManager) ctx.getSystemService(Context.TELECOM_SERVICE);
+          if (tm != null) {
+            tm.placeCall(tel, new android.os.Bundle());
+            return;
+          }
+        } catch (Exception ignored) {}
+        go(new Intent(Intent.ACTION_CALL, tel));
+      }});
     }});
   }
 

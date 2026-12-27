@@ -39,6 +39,19 @@ public class Main extends Activity {
       public void onNeedPermission(final String perm, final Runnable after) {
         ui.post(new Runnable() { public void run() { need(perm, after); } });
       }
+      public void onConfirmCall(final String name, final String number, final Runnable proceed) {
+        ui.post(new Runnable() { public void run() {
+          if (isDestroyed()) return;
+          say("Should I call " + name + "?");
+          new AlertDialog.Builder(Main.this)
+            .setTitle("Call " + name + "?")
+            .setMessage("Number: " + number)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Call", new DialogInterface.OnClickListener() {
+              public void onClick(DialogInterface x, int i) { proceed.run(); }
+            }).show();
+        }});
+      }
     });
 
     FrameLayout root = new FrameLayout(this); root.setBackgroundColor(0x55050814);
@@ -162,7 +175,10 @@ public class Main extends Activity {
 
   void say(String s) {
     reply.setText(s);
-    if (tts != null) tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "nova");
+    if (tts != null) {
+      tts.setLanguage(s.matches(".*[\\u0B80-\\u0BFF].*") ? new Locale("ta", "IN") : new Locale("en", "IN"));
+      tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "nova");
+    }
   }
 
   void askAllPermissions() {

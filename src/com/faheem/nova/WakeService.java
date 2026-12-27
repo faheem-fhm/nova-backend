@@ -15,6 +15,7 @@ public class WakeService extends Service {
   Agent agent;
   Handler h, muteH;
   Thread vadThread;
+  Runnable pendingCallConfirm;
   volatile boolean active = false, paused = false, waitingCmd = false, vadRunning = false;
 
   final Runnable unmuteTask = new Runnable() {
@@ -32,13 +33,30 @@ public class WakeService extends Service {
       public void onReply(final String text) {
         h.post(new Runnable() { public void run() {
           unmuteBeeps();
-          if (tts != null) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nova_bg");
+          if (tts != null) {
+            tts.setLanguage(text.matches(".*[\\u0B80-\\u0BFF].*") ? new Locale("ta", "IN") : new Locale("en", "IN"));
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nova_bg");
+          }
           resumeVadAfterSpeak();
         }});
       }
       public void onNeedPermission(String perm, final Runnable after) {
         if (checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED) after.run();
         else onReply("Please open Nova and tap Permissions to allow that.");
+      }
+      public void onConfirmCall(final String name, final String number, final Runnable proceed) {
+        h.post(new Runnable() { public void run() {
+          unmuteBeeps();
+          pendingCallConfirm = proceed;
+          waitingCmd = true;
+          paused = false;
+          String q = "Should I call " + name + "? Say yes to call.";
+          if (tts != null) {
+            tts.setLanguage(new Locale("en", "IN"));
+            tts.speak(q, TextToSpeech.QUEUE_FLUSH, null, "nova_confirm");
+          }
+          h.postDelayed(new Runnable() { public void run() { startRec(); } }, 2100);
+        }});
       }
     });
 
@@ -189,6 +207,20 @@ public class WakeService extends Service {
       public void onResults(Bundle b) {
         muteBeepsBriefly(800);
         ArrayList<String> list = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        if (pendingCallConfirm != null) {
+          Runnable act = pendingCallConfirm;
+          pendingCallConfirm = null;
+          waitingCmd = false;
+          String ans = (list != null && !list.isEmpty()) ? list.get(0).toLowerCase(Locale.ROOT) : "";
+          if (ans.matches(".*\\b(yes|yeah|yep|ok|okay|sure|call|pannu|aam|ha)\\b.*")) {
+            act.run();
+          } else {
+            paused = false;
+            if (tts != null) tts.speak("Call cancelled.", TextToSpeech.QUEUE_FLUSH, null, "nova_cancel");
+            resumeVadAfterSpeak();
+          }
+          return;
+        }
         if (waitingCmd) {
           waitingCmd = false;
           if (list != null && !list.isEmpty()) { executeDirect(list.get(0)); return; }
@@ -203,6 +235,7 @@ public class WakeService extends Service {
       public void onPartialResults(Bundle b) {}
       public void onError(int e) {
         muteBeepsBriefly(800);
+        pendingCallConfirm = null;
         if (waitingCmd) { waitingCmd = false; paused = false; }
         h.postDelayed(new Runnable() { public void run() { startVad(); } }, 1000);
       }
