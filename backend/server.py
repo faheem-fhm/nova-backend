@@ -8,7 +8,8 @@ LIMIT = int(os.environ.get("DAILY_LIMIT", "500"))
 URL = os.environ.get("GEMINI_URL", "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
 PROMPT = (
     "You are Nova, a Siri-like AI voice assistant on the user's Android phone. "
-    "Answer in 1-2 short, natural spoken sentences. "
+    "You understand English, Tamil, and Tanglish (Tamil written in English letters). "
+    "Reply in the same language/style the user used (English, Tamil, or Tanglish) in 1-2 short spoken sentences. "
     "When the user asks to perform a phone action, append ONE tag at the very end:\n"
     "[ACTION:open_app:<app name>]\n"
     "[ACTION:call:<contact name or number>]\n"
@@ -21,6 +22,25 @@ PROMPT = (
     "Use 24-hour HH:MM for alarms. Only add [ACTION:...] when the user asks to perform a phone action."
 )
 lock, used = threading.Lock(), {"day": "", "n": 0}
+auth_fails = {}
+
+def check_auth_ip(ip):
+    now = time.time()
+    with lock:
+        rec = auth_fails.get(ip)
+        if rec and rec[0] >= 5 and now - rec[1] < 300:
+            return False
+        return True
+
+def record_auth_fail(ip, ok):
+    now = time.time()
+    with lock:
+        if ok:
+            auth_fails.pop(ip, None)
+        else:
+            rec = auth_fails.get(ip, (0, now))
+            count = rec[0] + 1 if now - rec[1] < 300 else 1
+            auth_fails[ip] = (count, now)
 
 def allow():
     with lock:
@@ -150,6 +170,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status_code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -157,6 +181,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status_code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
         for k, v in (extra_headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -183,8 +210,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/chat":
             return self.send(404, error="Not found")
+        ip = self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
+        if not check_auth_ip(ip):
+            return self.send(429, error="Too many failed attempts. Try again later.")
         if not hmac.compare_digest(self.headers.get("X-Access-Code", "").encode(), CODE.encode()):
+            record_auth_fail(ip, False)
             return self.send(401, error="Wrong access code")
+        record_auth_fail(ip, True)
         try:
             size = int(self.headers.get("Content-Length", "0"))
             assert 0 < size <= 4000

@@ -113,6 +113,67 @@ public class Agent {
     go(launch);
   }
 
+  String normName(String s) {
+    if (s == null) return "";
+    String t = s.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+    t = t.replace("ph", "f").replace("ee", "i").replace("oo", "u").replace("th", "t").replace("dh", "d").replace("aa", "a");
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < t.length(); i++) {
+      if (i == 0 || t.charAt(i) != t.charAt(i - 1)) sb.append(t.charAt(i));
+    }
+    return sb.toString();
+  }
+
+  int editDist(String a, String b) {
+    int[] prev = new int[b.length() + 1], cur = new int[b.length() + 1];
+    for (int j = 0; j <= b.length(); j++) prev[j] = j;
+    for (int i = 1; i <= a.length(); i++) {
+      cur[0] = i;
+      for (int j = 1; j <= b.length(); j++) {
+        int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+        cur[j] = Math.min(Math.min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+      }
+      int[] tmp = prev; prev = cur; cur = tmp;
+    }
+    return prev[b.length()];
+  }
+
+  String[] findContact(String rawWho) {
+    String who = rawWho.replaceFirst("(?i)^(?:to|my) +", "").trim();
+    Uri u = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(who));
+    Cursor c = ctx.getContentResolver().query(u, new String[]{"display_name", "data1"}, null, null, null);
+    if (c != null) {
+      if (c.moveToFirst()) {
+        String[] res = new String[]{c.getString(0), c.getString(1)};
+        c.close();
+        return res;
+      }
+      c.close();
+    }
+    String wantRaw = who.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+    String wantNorm = normName(who);
+    String bestName = null, bestNum = null;
+    int bestDist = 99;
+    Cursor c2 = ctx.getContentResolver().query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, new String[]{"display_name", "data1"}, null, null, null);
+    if (c2 != null) {
+      while (c2.moveToNext()) {
+        String dn = c2.getString(0), num = c2.getString(1);
+        if (dn == null || num == null) continue;
+        String dnRaw = dn.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        String dnNorm = normName(dn);
+        if (dnRaw.equals(wantRaw) || dnNorm.equals(wantNorm)) { c2.close(); return new String[]{dn, num}; }
+        if (dnRaw.contains(wantRaw) || dnNorm.contains(wantNorm) || (dnNorm.length() >= 3 && wantNorm.contains(dnNorm))) {
+          bestName = dn; bestNum = num; bestDist = 0; break;
+        }
+        int d = editDist(wantNorm, dnNorm);
+        int maxD = wantNorm.length() <= 4 ? 1 : 2;
+        if (d <= maxD && d < bestDist) { bestDist = d; bestName = dn; bestNum = num; }
+      }
+      c2.close();
+    }
+    return bestNum != null ? new String[]{bestName, bestNum} : null;
+  }
+
   public void startCall(final String rawWho) {
     final String who = rawWho.replaceFirst("(?i)^(?:to|my) +", "").trim();
     if (who.replaceAll("[\\s\\-+()]", "").matches("\\d{3,}")) {
@@ -120,28 +181,9 @@ public class Agent {
       return;
     }
     cb.onNeedPermission("android.permission.READ_CONTACTS", new Runnable() { public void run() {
-      Uri u = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(who));
-      Cursor c = ctx.getContentResolver().query(u, new String[]{"display_name", "data1"}, null, null, null);
-      String name = null, num = null;
-      if (c != null) {
-        if (c.moveToFirst()) { name = c.getString(0); num = c.getString(1); }
-        c.close();
-      }
-      if (num == null) {
-        String want = who.toLowerCase(Locale.ROOT).replace(" ", "");
-        Cursor c2 = ctx.getContentResolver().query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, new String[]{"display_name", "data1"}, null, null, null);
-        if (c2 != null) {
-          while (c2.moveToNext()) {
-            String dn = c2.getString(0);
-            if (dn != null && dn.toLowerCase(Locale.ROOT).replace(" ", "").contains(want)) {
-              name = dn; num = c2.getString(1); break;
-            }
-          }
-          c2.close();
-        }
-      }
-      if (num == null) { cb.onReply("I couldn’t find " + who + " in your contacts."); return; }
-      placePhoneCall(name, num);
+      String[] found = findContact(who);
+      if (found == null) { cb.onReply("I couldn’t find " + who + " in your contacts."); return; }
+      placePhoneCall(found[0], found[1]);
     }});
   }
 
@@ -166,20 +208,14 @@ public class Agent {
       return;
     }
     cb.onNeedPermission("android.permission.READ_CONTACTS", new Runnable() { public void run() {
-      Uri u = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(who));
-      Cursor c = ctx.getContentResolver().query(u, new String[]{"display_name", "data1"}, null, null, null);
-      String name = null, num = null;
-      if (c != null) {
-        if (c.moveToFirst()) { name = c.getString(0); num = c.getString(1); }
-        c.close();
-      }
-      if (num == null) {
+      String[] found = findContact(who);
+      if (found == null) {
         cb.onReply("I couldn’t find " + who + " in contacts. Choose on WhatsApp.");
         Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).setPackage("com.whatsapp");
         go(i);
         return;
       }
-      openWhatsAppNumber(name, num, text);
+      openWhatsAppNumber(found[0], found[1], text);
     }});
   }
 

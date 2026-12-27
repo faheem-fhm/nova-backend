@@ -49,11 +49,14 @@ public class WakeService extends Service {
     }
     Intent open = new Intent(this, Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE);
+    Intent stopIntent = new Intent(this, WakeService.class).setAction("STOP");
+    PendingIntent stopPi = PendingIntent.getService(this, 1, stopIntent, PendingIntent.FLAG_IMMUTABLE);
     Notification n = new Notification.Builder(this, "nova_wake")
       .setContentTitle("Nova is on silent standby for \"Hey Nova\"")
-      .setContentText("Tap to open Nova")
+      .setContentText("Tap to open or Turn Off")
       .setSmallIcon(android.R.drawable.ic_btn_speak_now)
       .setContentIntent(pi)
+      .addAction(new Notification.Action.Builder(null, "Turn Off", stopPi).build())
       .setOngoing(true)
       .build();
     startForeground(1, n);
@@ -121,6 +124,11 @@ public class WakeService extends Service {
           double noise = 200;
           int hits = 0;
           while (vadRunning && active && !paused) {
+            if (am != null && (am.isMusicActive() || am.getMode() != AudioManager.MODE_NORMAL)) {
+              hits = 0;
+              try { Thread.sleep(400); } catch (InterruptedException ignored) {}
+              continue;
+            }
             int n = rec.read(buf, 0, buf.length);
             if (n > 0) {
               long sum = 0;
@@ -208,7 +216,7 @@ public class WakeService extends Service {
     try {
       sr.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toString())
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
         .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
         .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
         .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L));
