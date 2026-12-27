@@ -139,9 +139,11 @@ public class WakeService extends Service {
           if (rec.getState() != AudioRecord.STATE_INITIALIZED) { vadRunning = false; return; }
           short[] buf = new short[640];
           rec.startRecording();
-          double noise = 200;
+          double noise = 220;
+          int hits = 0;
           while (vadRunning && active && !paused) {
             if (am != null && (am.isMusicActive() || am.getMode() != AudioManager.MODE_NORMAL)) {
+              hits = 0;
               try { Thread.sleep(400); } catch (InterruptedException ignored) {}
               continue;
             }
@@ -150,15 +152,22 @@ public class WakeService extends Service {
               long sum = 0;
               for (int i = 0; i < n; i++) sum += (long) buf[i] * buf[i];
               double rms = Math.sqrt((double) sum / n);
-              double thresh = Math.max(420.0, noise * 2.5);
+              double thresh = Math.max(700.0, noise * 2.8);
               if (rms > thresh) {
-                vadRunning = false;
-                try { rec.stop(); } catch (Exception ignored) {}
-                try { rec.release(); } catch (Exception ignored) {}
-                rec = null;
-                h.post(new Runnable() { public void run() { startRec(); } });
-                return;
+                hits++;
+                if (hits == 1) {
+                  h.post(new Runnable() { public void run() { muteBeepsBriefly(8000); } });
+                }
+                if (hits >= 2) {
+                  vadRunning = false;
+                  try { rec.stop(); } catch (Exception ignored) {}
+                  try { rec.release(); } catch (Exception ignored) {}
+                  rec = null;
+                  h.post(new Runnable() { public void run() { startRec(); } });
+                  return;
+                }
               } else {
+                hits = 0;
                 noise = noise * 0.92 + rms * 0.08;
               }
             }
@@ -188,6 +197,11 @@ public class WakeService extends Service {
 
   void startRec() {
     if (!active || paused) return;
+    if (!waitingCmd && am != null && (am.isMusicActive() || am.getMode() != AudioManager.MODE_NORMAL)) {
+      unmuteBeeps();
+      h.postDelayed(new Runnable() { public void run() { startVad(); } }, 500);
+      return;
+    }
     if (checkSelfPermission("android.permission.RECORD_AUDIO") != PackageManager.PERMISSION_GRANTED) { stopSelf(); return; }
     if (!SpeechRecognizer.isRecognitionAvailable(this)) { return; }
     stopVad();
