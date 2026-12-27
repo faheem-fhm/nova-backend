@@ -228,9 +228,10 @@ public class Agent {
 
   void openWhatsAppNumber(String label, String rawNum, String text) {
     String digits = rawNum.replaceAll("[^0-9]", "");
-    if (digits.length() == 10) digits = "91" + digits;
+    if (digits.startsWith("0") && digits.length() == 11) digits = "91" + digits.substring(1);
+    else if (digits.length() == 10) digits = "91" + digits;
     cb.onReply("Opening WhatsApp for " + label + ".");
-    Uri uri = Uri.parse("https://api.whatsapp.com/send?phone=" + digits + "&text=" + Uri.encode(text));
+    Uri uri = Uri.parse("whatsapp://send?phone=" + digits + "&text=" + Uri.encode(text));
     Intent i = new Intent(Intent.ACTION_VIEW, uri);
     PackageManager pm = ctx.getPackageManager();
     if (pm.getLaunchIntentForPackage("com.whatsapp") != null) i.setPackage("com.whatsapp");

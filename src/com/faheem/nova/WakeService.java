@@ -137,13 +137,11 @@ public class WakeService extends Service {
         try {
           rec = new AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
           if (rec.getState() != AudioRecord.STATE_INITIALIZED) { vadRunning = false; return; }
-          short[] buf = new short[1600];
+          short[] buf = new short[640];
           rec.startRecording();
           double noise = 200;
-          int hits = 0;
           while (vadRunning && active && !paused) {
             if (am != null && (am.isMusicActive() || am.getMode() != AudioManager.MODE_NORMAL)) {
-              hits = 0;
               try { Thread.sleep(400); } catch (InterruptedException ignored) {}
               continue;
             }
@@ -152,22 +150,15 @@ public class WakeService extends Service {
               long sum = 0;
               for (int i = 0; i < n; i++) sum += (long) buf[i] * buf[i];
               double rms = Math.sqrt((double) sum / n);
-              double thresh = Math.max(450.0, noise * 2.4);
+              double thresh = Math.max(420.0, noise * 2.5);
               if (rms > thresh) {
-                hits++;
-                if (hits == 1) {
-                  h.post(new Runnable() { public void run() { muteBeepsBriefly(8000); } });
-                }
-                if (hits >= 2) {
-                  vadRunning = false;
-                  try { rec.stop(); } catch (Exception ignored) {}
-                  try { rec.release(); } catch (Exception ignored) {}
-                  rec = null;
-                  h.post(new Runnable() { public void run() { startRec(); } });
-                  return;
-                }
+                vadRunning = false;
+                try { rec.stop(); } catch (Exception ignored) {}
+                try { rec.release(); } catch (Exception ignored) {}
+                rec = null;
+                h.post(new Runnable() { public void run() { startRec(); } });
+                return;
               } else {
-                hits = 0;
                 noise = noise * 0.92 + rms * 0.08;
               }
             }
@@ -249,7 +240,7 @@ public class WakeService extends Service {
     try {
       sr.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toString())
         .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
         .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
         .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1200L));
@@ -260,7 +251,7 @@ public class WakeService extends Service {
     if (!active || paused || list == null) return false;
     for (String raw : list) {
       String low = raw.toLowerCase(Locale.ROOT).trim();
-      String[] wakes = {"hey nova", "ok nova", "hi nova", "nova"};
+      String[] wakes = {"hey nova", "ok nova", "hi nova", "a nova", "nova", "noah", "nava", "nowa"};
       int idx = -1, len = 0;
       for (String w : wakes) {
         int pos = low.indexOf(w);
